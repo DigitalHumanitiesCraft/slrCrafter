@@ -85,7 +85,7 @@ def check_annotations(page, url):
     assert ev["reviewer"] == "demo" and ev["modified_at"] and ev["ts"]
     page.goto(url)
     page.get_by_text("Vergleichen", exact=True).click()
-    assert page.locator('dialog [data-ref^="machine:"]').count()
+    assert "Beispielcodierung" in page.locator('dialog [data-ref^="machine:"]').first.inner_text()
     page.set_input_files("dialog input", downloaded.value.path())
     page.wait_for_selector('dialog [data-ref^="import:"]')
     page.select_option('dialog [aria-label="Alle Bearbeitenden"]', "import")
@@ -152,6 +152,14 @@ def check(page, folder):
         page.set_viewport_size({"width": width, "height": 800})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     # Change the project at the same address to exercise browser cache isolation.
+    demo["comparisonLabel"] = "Lesekreis"
+    other = folder / "project.json"
+    other.write_text(json.dumps(demo), encoding="utf-8")
+    build(other, target)
+    page.goto(target.as_uri() + "?paper=hall")
+    page.get_by_text("Vergleichen", exact=True).click()
+    assert "Lesekreis" in page.locator('dialog [data-ref^="machine:"]').first.inner_text()
+    page.keyboard.press("Escape")
     demo["id"] = "alternate"
     demo["groups"] = ["Thema", "Umfeld"]
     schema = demo["schema"]
@@ -159,7 +167,6 @@ def check(page, folder):
     schema["groups"] = {"object": ["Lesen"], "perspective": ["Zugang"]}
     demo["terms"] = {}
     demo.pop("comparison", None)
-    other = folder / "project.json"
     other.write_text(json.dumps(demo), encoding="utf-8")
     build(other, target)
     page.goto(target.as_uri())

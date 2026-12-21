@@ -3876,7 +3876,8 @@ function visibleEvidence(p, comparison) {
             for (const [cat, indices] of Object.entries(project.comparison?.[p.id] || {})) {
                 evidence[cat] = indices.map(i => ({snippet:quotes[i], source_layer:'paper'}));
             }
-            items.push(...evidenceItems(p, {evidence}, 'machine', 'Beispielcodierung', false));
+            const source = typeof project.comparisonLabel === 'string' && project.comparisonLabel.trim();
+            items.push(...evidenceItems(p, {evidence}, 'machine', source || 'Beispielcodierung', false));
         } else if (ownRecord(p) && !canEdit() && runActor === 'human' && !acceptanceMode && !trialMode) {
             items.push(...evidenceItems(p, agentTrack.records[p.id], 'machine', 'KI (' + agentTrack.reviewer + ')', false));
         }
