@@ -1,6 +1,10 @@
 # slrCrafter
 
-Use this template to try a literature review workflow with an AI agent. The working example is a German-language PRISM editor for coding passages and comparing annotations. Two fictional texts describe access to library material.
+A Promptotyping template for systematic literature reviews, exploratory screening and evidence synthesis.
+
+**SLR** stands for *Systematic Literature Review*. You can start with a smaller question. Does the literature you have collected give you enough relevant evidence to pursue a review?
+
+Use the German-language PRISM editor to code passages and compare annotations. The example uses two fictional texts about library access. If your question concerns access to full texts, does a passage about searching a catalogue count? Compare it with a passage about needing a library card to read an article. Use the difference to refine your criteria before screening further papers.
 
 ## Try it locally
 
@@ -16,7 +20,7 @@ Open “Zeitschriften im Lesesaal”. Highlight the sentence about needing a lib
 
 ## Adapt the template
 
-Create a private working copy for research. Give your agent the [project knowledge](knowledge/INDEX.md) and a small example you may share. A starting instruction is
+Create a private working copy for research. Give your AI agent the [project knowledge](knowledge/INDEX.md) and a small example you may share. Try this prompt.
 
 > Ask which review decision we need to make. Show how our codebook handles one clear passage and one ambiguous passage. Keep coding separate from screening unless our protocol connects them. Build a local example and check that I can retrieve both passages after exporting the review.
 
