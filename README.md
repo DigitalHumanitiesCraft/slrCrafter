@@ -28,6 +28,19 @@ Copy [the input](demo/project.json) outside the repository. Replace the project 
 
 [Review design](knowledge/project.md) covers systematic reviews, corpus analysis and evidence synthesis. Zotero and Grounded Vault are planned integrations. See the [current limits](knowledge/specification.md) and [browser checks](knowledge/testing.md).
 
+## The Crafter family
+
+slrCrafter belongs to the [Crafter family](https://dhcraft.org/en/fancy-research-tools/#crafter), a set of open templates for research software. Each template shares the reasoning behind earlier project decisions so that another team can see which assumptions fit its own sources.
+
+With [Promptotyping](https://dhcraft.org/Promptotyping/), you work through an example with a coding agent, test the proposed solution on your material and record what you learn in the project knowledge base.
+
+A passage can be relevant to your question even when the paper fails an eligibility criterion. Try such a case before deciding how coding should affect screening.
+
+Explore the other templates in the family.
+
+- [teiCrafter](https://github.com/DigitalHumanitiesCraft/teiCrafter) for digital scholarly editions and TEI XML annotation.
+- [curationCrafter](https://github.com/DigitalHumanitiesCraft/curationCrafter) for reviewing proposed claims in a knowledge graph against their sources.
+
 ## Licensing
 
 Code is covered by the [MIT licence](LICENSE). Documentation and fictional excerpts are available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Keep the original notice and credit the slrCrafter project. Check rights separately for material you add.
