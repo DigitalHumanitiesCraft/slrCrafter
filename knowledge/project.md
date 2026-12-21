@@ -30,8 +30,8 @@ Compare a clear case with a borderline case. Decide whether to narrow the questi
 
 These are design options. Check [[specification]] before assuming a feature exists. A code on a passage only determines eligibility if the review protocol says so.
 
-## Planned connections
+## Local connections
 
-Zotero would supply a selected collection and attachment metadata through local read access. Record which attachment and extracted text the reviewer actually read. Keep library access outside the portable page.
+The [[specification]] explains how to prepare Zotero CSL records, attachment identifiers and a selected text for a review. The portable page has no library access.
 
-Grounded Vault would receive checked observations grouped by work and text version. Link each synthesis statement to its source observations and preserve conflicting findings. Before a second export, test how to protect human edits. Neither connection is implemented.
+The exporter groups observations by reference and checked text version in a new folder. Reconcile human edits before merging notes into Grounded Vault. Link each synthesis statement to its source observations and preserve conflicting findings.

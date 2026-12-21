@@ -26,7 +26,7 @@ Create a private working copy for research. Give your AI agent the [project know
 
 Copy [the input](demo/project.json) outside the repository. Replace the project id, texts, codes, terms and comparison assignments. Build with `node scripts/build.mjs input.json output.html` using your own paths. The HTML contains the supplied material. Keep it private along with reviewer files.
 
-[Review design](knowledge/project.md) covers systematic reviews, corpus analysis and evidence synthesis. Zotero and Grounded Vault are planned integrations. See the [current limits](knowledge/specification.md) and [browser checks](knowledge/testing.md).
+[Review design](knowledge/project.md) covers systematic reviews, corpus analysis and evidence synthesis. The [local file workflow](knowledge/specification.md#local-exchange-with-zotero-and-grounded-vault) imports Zotero CSL JSON and prepares publication notes for Grounded Vault. See the [browser checks](knowledge/testing.md).
 
 ## The Crafter family
 

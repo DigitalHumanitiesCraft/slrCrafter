@@ -20,6 +20,10 @@ Which review task should a new project support first? Record an example and a co
 
 ## Entries
 
+### 2026-12-21 Local reference and evidence exchange
+
+Added file exchange for Zotero CSL records, selected texts and anchored human decisions. A browser session on fictional input produced a staging bundle that the Grounded Vault validator at `f03e1c0` accepted with a warning about the absent chapter. Version and quote mismatches, unsupported actors and replacement of an existing destination fail the automated checks. The workflow in [[specification]] leaves integration into an existing vault to its editors.
+
 ### 2026-12-21 Provenance of comparison assignments
 
 The portable editor reads an optional comparison label from the project. The browser check confirmed both the default and a custom label. The build checks passed. [[data]] describes how to check corpus-specific glyph interpretations before coding.
