@@ -1,0 +1,7 @@
+build/
+*.html
+!editor/shell.html
+__pycache__/
+.ruff_cache/
+.venv/
+CLAUDE.local.md

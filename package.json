@@ -1,0 +1,10 @@
+{
+  "name": "slrcrafter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/build.mjs",
+    "demo": "node scripts/build.mjs demo/project.json",
+    "test:browser": "python tests/editor.py"
+  }
+}

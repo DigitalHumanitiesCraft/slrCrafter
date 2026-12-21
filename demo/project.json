@@ -1,0 +1,114 @@
+{
+  "id": "library_example_v1",
+  "title": "Bibliotheksnutzung (fiktiv)",
+  "groups": [
+    "Aktivität",
+    "Rahmenbedingungen"
+  ],
+  "schema": {
+    "schema": "femprompt-category-schema/1.0",
+    "version": "1.0.0",
+    "decision_options": [
+      "Include",
+      "Exclude",
+      "Unclear"
+    ],
+    "exclusion_reasons": [
+      "Duplicate"
+    ],
+    "exclusion_reason_labels": {
+      "Duplicate": "Duplikat"
+    },
+    "formal_exclusion_reasons": [
+      "Duplicate"
+    ],
+    "categories": [
+      {
+        "key": "Lesen",
+        "label": "Lesen",
+        "definition": "Der Text beschreibt eine Leseaufgabe.",
+        "color": "#30745c"
+      },
+      {
+        "key": "Suche",
+        "label": "Suche",
+        "definition": "Der Text beschreibt einen Suchvorgang.",
+        "color": "#385ea8"
+      },
+      {
+        "key": "Zugang",
+        "label": "Zugang",
+        "definition": "Der Text nennt eine Voraussetzung für den Zugang.",
+        "color": "#994e32"
+      },
+      {
+        "key": "Kontext",
+        "label": "Kontext",
+        "definition": "Der Text beschreibt die Arbeitsumgebung.",
+        "color": "#814192"
+      }
+    ],
+    "groups": {
+      "object": [
+        "Lesen",
+        "Suche"
+      ],
+      "perspective": [
+        "Zugang",
+        "Kontext"
+      ]
+    }
+  },
+  "papers": [
+    {
+      "id": "hall",
+      "title": "Zeitschriften im Lesesaal",
+      "authors": "",
+      "author_year": "Beispiel A",
+      "year": "",
+      "doi": "",
+      "work_id": "fiction_0",
+      "version_id": "fiction_0_v1",
+      "version_type": "version_of_record",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "text": "Im Lesesaal suchten die Gäste zunächst nach einem bestimmten Zeitschriftenheft und lasen anschließend den Beitrag vor Ort.\n\nFür die Suche nutzten die Gäste einen öffentlichen Katalog. Erst für die Lektüre benötigten sie einen Ausweis."
+    },
+    {
+      "id": "home",
+      "title": "Digitale Briefe zu Hause",
+      "authors": "",
+      "author_year": "Beispiel B",
+      "year": "",
+      "doi": "",
+      "work_id": "fiction_1",
+      "version_id": "fiction_1_v1",
+      "version_type": "version_of_record",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "text": "Zu Hause las eine Gruppe digitalisierte Briefe. Der Zugriff auf die Scans war ohne Anmeldung möglich.\n\nDie Suche nach einem Ortsnamen führte zu mehreren Briefen."
+    }
+  ],
+  "terms": {
+    "Lesen": [
+      "lasen"
+    ],
+    "Suche": [
+      "Suche"
+    ],
+    "Kontext": [
+      "Lesesaal"
+    ],
+    "Zugang": [
+      "Ausweis"
+    ]
+  },
+  "comparison": {
+    "hall": {
+      "Suche": [
+        0
+      ],
+      "Zugang": [
+        1
+      ]
+    }
+  }
+}

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>slrCrafter | PRISM-Demo</title>
+<style>
+{{styles}}
+body{margin:0;font:1rem/1.45 system-ui,sans-serif;color:var(--pt-ink)}
+button,input,select{font:inherit}
+header{display:flex;align-items:baseline;gap:.45rem 1.2rem;flex-wrap:wrap;padding:.65rem 2%;border-bottom:3px solid #246f70}
+header strong{font:700 1.25rem Georgia,serif}
+header span,header a{font-size:.875rem}
+header a{color:#155a64}
+header a:first-of-type{margin-left:auto}
+#notice:empty{display:none}
+#notice{color:#8e2c1f}
+.pt-new-code{font-size:.86rem}
+.pt-new-code summary{cursor:pointer}
+.pt-new-code form{display:flex;gap:.4rem;flex-wrap:wrap;margin:.5rem 0}
+.pt-new-code input,.pt-new-code select{max-width:100%;padding:.32rem;border:1px solid var(--pt-border-2);border-radius:4px}
+.fa-search::before{content:'⌕'}
+.fa-chevron-down::before{content:'⌄'}
+.fa-chevron-up::before{content:'⌃'}
+</style>
+</head>
+<body class="pt-fullscreen">
+<header><strong>slrCrafter</strong><span id="name"></span><span id="notice" role="status"></span>{{credit}}</header>
+<main id="prisma-root"></main>
+<script type="application/json" id="project">{{project}}</script>
+<script>
+{{editor}}
+</script>
+<script>
+{{adapter}}
+</script>
+</body>
+</html>
