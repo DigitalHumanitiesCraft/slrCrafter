@@ -16,8 +16,8 @@
         return true;
     }
     // The key of a code is its place in the stored list, so the codes another window has stored
-    // come before a new one. Returns how many were taken over, or -1 when both windows gave one
-    // key to different codes. That takes an earlier save that failed.
+    // come before a new one. Returns how many were taken over, or -1 when no coding may be stored,
+    // because the list lacks a code used here or gives its key to a different one.
     function syncCodes() {
         let stored;
         try { stored = JSON.parse(localStorage.getItem(storage)) || []; }
@@ -27,6 +27,10 @@
             !added.every(({label,group}) => append(label,group))) {
             error.textContent = 'Ein anderes Fenster hat andere Codes gespeichert. Bitte Testdaten exportieren und die Seite neu laden.';
             return -1;
+        }
+        if (stored.length < extra.length) {
+            try { localStorage.setItem(storage, JSON.stringify(extra)); }
+            catch { return -1; }
         }
         return added.length;
     }
@@ -54,14 +58,22 @@
             return node.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
         },
         syncCodes,
+        codesKey: storage,
+        // Returns what prevents the code, or an empty text. A code is used only once it is stored,
+        // since another window could otherwise give its key to a different one.
         addCode(label, group) {
             const taken = syncCodes();
+            const known = schema.categories.find(c => c.label.toLowerCase() === label.toLowerCase());
+            if (known && !schema.groups[group].includes(known.key)) return 'Diesen Code gibt es schon in der anderen Gruppe.';
             // the same code may just have come from the other window
-            if (taken > 0 && schema.categories.some(c => c.label.toLowerCase() === label.toLowerCase())) return true;
-            if (taken < 0 || !append(label, group)) return false;
-            try { localStorage.setItem(storage, JSON.stringify(extra)); }
-            catch { error.textContent = 'Code nur für diese Sitzung verfügbar. Bitte Testdaten exportieren.'; }
-            return true;
+            if (known && taken > 0) return '';
+            if (known || !label) return 'Bitte einen neuen, eindeutigen Code eingeben.';
+            try {
+                if (taken < 0) throw Error();
+                localStorage.setItem(storage, JSON.stringify([...extra, {label, group}]));
+            } catch { return 'Der Code lässt sich nicht speichern und wurde nicht angelegt.'; }
+            append(label, group);
+            return '';
         }
     };
     window.initializePrisma();

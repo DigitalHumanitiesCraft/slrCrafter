@@ -20,6 +20,14 @@ Which review task should a new project support first? Record an example and a co
 
 ## Entries
 
+### 2026-12-23 Conflicts and failed saves after a review
+
+- Trigger: an independent review of the two corrections below.
+- Found: discarding a draft and then choosing the own version removed both versions. The editor called a decision saved while it waited for a choice or after a failed write. A code that could not be stored kept a key that another window could assign to a different code. A window with an earlier editor still removed decisions, and a code without a coding did not reach open windows. The exchange listed a decision without passages but not its reference.
+- Changed: [[specification#Several windows]] and [[specification#Local exchange with Zotero and Grounded Vault]] describe the behaviour now.
+- Decided: a code is refused when the storage is full or blocked. Before, it was available for the session.
+- Evidence: the new cases in `tests/editor.py` and `tests/bridge.mjs` fail on the earlier state and pass on this one.
+
 ### 2026-12-23 Deselected and unmarked codes in the exchange
 
 - Trigger: an evaluation deselected a code after marking a passage and exported the decision to Grounded Vault.

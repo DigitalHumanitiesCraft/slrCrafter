@@ -128,9 +128,175 @@ def add_code(page, label):
 def stored(page):
     return page.evaluate("""() => {
         const read = part => JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => k.includes(part))));
-        const {reviewers, drafts} = read('prisma-state');
-        return {decisions: reviewers.demo, drafts, codes: read('/codes'), terms: read('search-terms')};
+        const {reviewers, drafts} = read('prisma-state') || {reviewers: {}, drafts: {}};
+        return {decisions: reviewers.demo || {}, drafts, codes: read('/codes'), terms: read('search-terms')};
     }""")
+
+
+FILL = """() => { let text = 'x'.repeat(1 << 20), n = 0;
+    while (text) try { localStorage.setItem('fill' + n++, text); }
+        catch { text = text.slice(0, text.length >> 1); } }"""
+FREE = """() => Object.keys(localStorage).filter(key => key.startsWith('fill'))
+    .forEach(key => localStorage.removeItem(key))"""
+
+
+def windows(browser, url, *papers):
+    """A listening window and one that hears of no change, both on the given articles."""
+    context = browser.new_context()
+    context.set_default_timeout(5000)
+    pages = [context.new_page() for _ in papers]
+    pages[-1].add_init_script("addEventListener('storage', e => e.stopImmediatePropagation(), true)")
+    for page, paper in zip(pages, papers):
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.goto(url + "?paper=" + paper)
+        page.locator("#pt-doc p").first.wait_for()
+    return pages
+
+
+def mark(page, code, start):
+    select(page, 1, start, start + 8)
+    page.click(f'#pt-pinmenu [data-cat="{code}"]')
+
+
+def recorded(page):
+    return page.inner_text('.pt-nav [data-status="erfasst"]')
+
+
+def demo_case():
+    demo = json.loads(DEMO.read_text(encoding="utf-8"))
+    groups = demo["schema"]["groups"]
+    return [paper["id"] for paper in demo["papers"][:2]], groups["object"][0], groups["perspective"][0]
+
+
+def check_conflict_keeps_one(browser, url):
+    """The banner shows what the choice will write, and no choice removes both versions."""
+    (one, _), a_code, b_code = demo_case()
+    first, deaf = windows(browser, url, one, one)
+    mark(first, a_code, 0)
+    mark(first, b_code, 0)
+    first.click("#pt-record")
+    decision = stored(first)["decisions"][one]
+    mark(deaf, a_code, 20)
+    deaf.locator(".pt-conflict").wait_for()
+    mark(deaf, b_code, 40)
+    later = deaf.locator("#pt-doc p").nth(1).inner_text()[40:48].strip()
+    assert "„" + later + "“" in deaf.inner_text('[data-window="mine"]')
+    deaf.click("#pt-discard")
+    if deaf.locator('[data-window="mine"]').count():
+        deaf.click('[data-window="mine"]')
+    assert stored(deaf)["decisions"].get(one) == decision
+    assert deaf.locator(".pt-conflict").count() == 0
+    assert "1" in recorded(deaf)
+    first.context.close()
+
+
+def check_conflict_is_not_saved(browser, url):
+    """While a version waits for a choice, nothing in its window calls it saved."""
+    (one, two), a_code, b_code = demo_case()
+    first, deaf = windows(browser, url, one, one)
+    for start, code in enumerate((a_code, b_code)):
+        mark(deaf, code, start)
+    first.reload()
+    mark(first, a_code, 20)
+    first.click("#pt-record")
+    deaf.click("#pt-record")
+    status = deaf.locator("#pt-save-status")
+    assert "Nicht gespeichert" in status.inner_text()
+    assert "0" in recorded(deaf)
+    # A decision on another article is stored meanwhile, and the message says both.
+    deaf.click('.pt-nav-item[data-i="1"]')
+    for code in (a_code, b_code):
+        mark(deaf, code, 0)
+    deaf.click("#pt-record")
+    assert set(stored(deaf)["decisions"]) == {one, two}
+    assert "im Browser gespeichert" in status.inner_text()
+    assert "Nicht gespeichert" in status.inner_text()
+    assert "1" in recorded(deaf)
+    deaf.click('.pt-nav-item[data-i="0"]')
+    assert "nicht gespeichert" in deaf.inner_text("#pt-provenance")
+    assert deaf.locator(".pt-save-mark.is-saved").count() == 0
+    assert "Gespeichert, keine" not in deaf.get_attribute("#pt-record", "title")
+    deaf.keyboard.press("Control+s")
+    assert deaf.evaluate("document.activeElement.dataset.window") == "mine"
+    deaf.click('[data-window="mine"]')
+    assert "2" in recorded(deaf)
+    assert deaf.locator(".pt-save-mark.is-saved").count() == 1
+    # The message of an earlier save does not stay beside a new conflict.
+    first.goto(url + "?paper=" + one)
+    mark(first, b_code, 60)
+    mark(deaf, b_code, 50)
+    assert status.inner_text().startswith("Nicht gespeichert")
+    first.context.close()
+
+
+def check_full_storage(browser, url):
+    """A failed save is announced, does not count as saved and can be repeated."""
+    (one, two), a_code, b_code = demo_case()
+    page, other = windows(browser, url, one, two)
+    page.evaluate(FILL)
+    mark(page, a_code, 0)
+    status = page.locator("#pt-save-status")
+    assert "Nicht gespeichert" in status.inner_text()
+    mark(page, b_code, 0)
+    page.click("#pt-record")
+    assert stored(page)["decisions"] == {}
+    assert "0" in recorded(page)
+    page.click('.pt-nav-item[data-i="0"]')
+    assert "nicht gespeichert" in page.inner_text("#pt-provenance")
+    # An added code is refused rather than used under a key another window may assign.
+    add_code(page, "Ohne Platz")
+    assert "Ohne Platz" not in page.inner_text("#pt-assess-col")
+    page.evaluate(FREE)
+    page.click("#pt-record")
+    assert set(stored(page)["decisions"]) == {one}
+    assert "1" in recorded(page)
+    add_code(other, "Mit Platz")
+    page.locator("#pt-assess-col", has_text="Mit Platz").wait_for()
+    assert [c["label"] for c in stored(page)["codes"]] == ["Mit Platz"]
+    page.context.close()
+
+
+def check_earlier_editor(browser, url):
+    """A window with an earlier editor writes back an old state. A removal here still counts."""
+    (one, two), a_code, b_code = demo_case()
+    page, other = windows(browser, url, one, two)
+    key = "Object.keys(localStorage).find(key => key.includes('prisma-state'))"
+    write = f"text => localStorage.setItem({key}, text)"
+    mark(other, a_code, 0)
+    page.wait_for_function("key => window.__PRISMA_TEST__.drafts()[key]", arg="demo:" + two)
+    old = json.loads(page.evaluate(f"localStorage.getItem({key})"))
+    old.pop("shared", None)
+    for code in (a_code, b_code):
+        mark(page, code, 0)
+    page.click("#pt-record")
+    other.evaluate(write, json.dumps(old))
+    page.locator("#pt-save-status", has_text="früheren Fassung").wait_for()
+    assert set(stored(page)["decisions"]) == {one}
+    assert "1" in recorded(page)
+    removed = json.loads(page.evaluate(f"localStorage.getItem({key})"))
+    assert removed["shared"]
+    removed["reviewers"]["demo"] = {}
+    other.evaluate(write, json.dumps(removed))
+    page.locator('.pt-nav [data-status="erfasst"]', has_text="0").wait_for()
+    page.context.close()
+
+
+def check_codes(browser, url):
+    """An added code reaches open windows without a coding and interrupts nobody."""
+    (one, two), a_code, _ = demo_case()
+    page, other, _ = windows(browser, url, one, two, two)
+    page.click(".pt-new-code summary")
+    page.fill("#pt-code-form input", "Halb getippt")
+    add_code(other, "Neuer Code")
+    page.locator("#pt-assess-col .category-chip", has_text="Neuer Code").wait_for()
+    mark(other, a_code, 0)
+    page.wait_for_function("key => window.__PRISMA_TEST__.drafts()[key]", arg="demo:" + two)
+    assert page.input_value("#pt-code-form input") == "Halb getippt"
+    page.fill("#pt-code-form input", "Neuer Code")
+    page.select_option("#pt-code-form select", "perspective")
+    page.click("#pt-code-form button")
+    assert "anderen Gruppe" in page.evaluate("document.querySelector('#pt-code-form input').validationMessage")
+    page.context.close()
 
 
 def check_windows(browser, url):
@@ -263,6 +429,9 @@ if __name__ == "__main__":
         target = Path(scratch) / "demo.html"
         build(DEMO, target)
         check_annotations(tab, target.as_uri() + "?paper=hall")
-        check_windows(browser, target.as_uri())
+        for check_case in (check_windows, check_conflict_keeps_one, check_conflict_is_not_saved,
+                           check_full_storage, check_earlier_editor, check_codes):
+            check_case(browser, target.as_uri())
+        print("PASS conflicts, full storage, an earlier editor and new codes lose nothing unnoticed")
         assert not failures, failures
         browser.close()
