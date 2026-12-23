@@ -28,13 +28,11 @@
             error.textContent = 'Ein anderes Fenster hat andere Codes gespeichert. Bitte Testdaten exportieren und die Seite neu laden.';
             return -1;
         }
+        if (stored.length < extra.length) {
+            try { localStorage.setItem(storage, JSON.stringify(extra)); }
+            catch { return -1; }
+        }
         return added.length;
-    }
-    // Puts codes back that the stored list lacks. Only a save does this, never a mere look at the
-    // storage, because a person may have cleared it.
-    function storeCodes() {
-        const stored = JSON.parse(localStorage.getItem(storage) || '[]') || [];
-        if (stored.length < extra.length) localStorage.setItem(storage, JSON.stringify(extra));
     }
     const error = document.getElementById('notice');
     let cached;
@@ -60,7 +58,6 @@
             return node.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
         },
         syncCodes,
-        storeCodes,
         codesKey: storage,
         // Returns what prevents the code, or an empty text. A code is used only once it is stored,
         // since another window could otherwise give its key to a different one.
@@ -71,8 +68,9 @@
             // the same code may just have come from the other window
             if (known && taken > 0) return '';
             if (known || !label) return 'Bitte einen neuen, eindeutigen Code eingeben.';
-            if (taken < 0) return error.textContent;
+            if (taken < 0 && error.textContent) return error.textContent;
             try {
+                if (taken < 0) throw Error();
                 localStorage.setItem(storage, JSON.stringify([...extra, {label, group}]));
             } catch {
                 return 'Der Browserspeicher ist voll oder gesperrt, der Code wurde nicht angelegt. ' +

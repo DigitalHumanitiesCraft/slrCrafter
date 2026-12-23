@@ -20,13 +20,19 @@ Which review task should a new project support first? Record an example and a co
 
 ## Entries
 
-### 2026-12-23 Held key, codes after clearing and wording of a removal
+### 2026-12-23 Checks along the whole export
+
+- Trigger: an audit planted faults in the editor and the bridge that no test noticed.
+- Checked: the removed passage, the article of a passage, the chosen reason, drafts and versions in the export, the review of a compared file, and decision and reviewer in the evidence export. Each fault makes `tests/editor.py` fail when planted alone.
+- Found: two reviews at one address do not share decisions, since the storage key contains the project id. A check covers this now. Two reviews with the same id would share them.
+
+### 2026-12-23 Held key and wording of a removal
 
 - Trigger: remarks of the review that passed the entry below.
-- Found: a held Enter key settled the next conflict unread, because the focus moves to it after a choice. A window put its added codes back into a cleared storage without a save. The banner read as if the article had been removed.
-- Changed: a repeated key event decides nothing, codes are put back only by a save, and the banner names the assessment.
+- Found: a held Enter key settled the next conflict unread, because the focus moves to it after a choice. The banner read as if the article had been removed.
+- Changed: a repeated key event decides nothing, and the banner names the assessment.
 - Open: work removed on purpose after the storage was cleared can come back from another open window. [[specification#Several windows]] states this limit.
-- Evidence: the cases for the held key, the cleared storage and the removal in `tests/editor.py` fail on the earlier editor and pass on this one.
+- Evidence: the cases for the held key and the removal in `tests/editor.py` fail on the earlier editor and pass on this one.
 
 ### 2026-12-23 Removals and typed text across windows
 

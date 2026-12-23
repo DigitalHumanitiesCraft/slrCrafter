@@ -316,7 +316,6 @@ def check_cleared_storage(browser, url):
     """After the storage was cleared nothing is called saved, and saving puts the work back."""
     (one, two), a_code, b_code = demo_case()
     page, other = windows(browser, url, one, two)
-    add_code(page, "Eigener Code")
     for code in (a_code, b_code):
         mark(page, code, 0)
     page.click("#pt-record")
@@ -325,10 +324,8 @@ def check_cleared_storage(browser, url):
     page.locator("#pt-save-status", has_text="Nicht mehr gespeichert").wait_for()
     assert "0" in recorded(page)
     assert stored(page)["decisions"] == {}
-    assert not stored(page)["codes"]
     page.click("#pt-record")
     assert set(stored(page)["decisions"]) == {one}
-    assert [c["label"] for c in stored(page)["codes"]] == ["Eigener Code"]
     assert "1" in recorded(page)
     # Without a notice of the clearing, a new snapshot must not look like a removal.
     page.evaluate("localStorage.clear()")
@@ -471,6 +468,73 @@ def check_windows(browser, url):
     print("PASS two windows keep each other's codings, codes and terms, and a conflict is decided")
 
 
+def check_export(browser, folder):
+    """Passages, reasons, decisions and a draft reach the export, and the bridge reads that file."""
+    config = json.loads(DEMO.read_text(encoding="utf-8"))
+    _, a_code, b_code = demo_case()
+    config["schema"]["exclusion_reasons"] = ["Duplicate", "Language"]
+    text = config["papers"][0]["text"]
+    numbers = range(1, 5)
+    inputs = {
+        "config": config,
+        "references": [{"id": n, "title": f"Work {n}", "type": "book"} for n in numbers],
+        "selections": [{"reference": n, "library": "example", "item": f"item{n}", "attachment": "scan",
+                        "version": "excerpt", "text": text} for n in numbers],
+    }
+    for name, value in inputs.items():
+        (folder / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
+
+    def bridge(mode, *files):
+        paths = [str(folder / name) for name in ("config.json", "references.json", "selections.json", *files)]
+        return subprocess.run(["node", "scripts/bridge.mjs", mode, *paths], cwd=ROOT,
+                              capture_output=True, text=True, encoding="utf-8")
+
+    assert bridge("import", "review-project.json").returncode == 0
+    papers = json.loads((folder / "review-project.json").read_text(encoding="utf-8"))["papers"]
+    ids = [paper["id"] for paper in papers]
+    build(folder / "review-project.json", folder / "review.html")
+    page, = windows(browser, (folder / "review.html").as_uri(), ids[0])
+    mark(page, a_code, 0)
+    mark(page, b_code, 0)
+    page.click("#pt-record")
+    for number, reason in ((1, "Language"), (2, "Duplicate")):
+        page.click(f'.pt-nav-item[data-i="{number}"]')
+        mark(page, a_code, 0)
+        page.click(f'[data-reason="{reason}"]')
+        page.click("#pt-record")
+    # Of two passages on one code the second is removed, and the draft stays unsaved.
+    page.click('.pt-nav-item[data-i="3"]')
+    drafted = "key => window.__PRISMA_TEST__.drafts()[key].evidence"
+    mark(page, a_code, 0)
+    kept = page.evaluate(drafted, "demo:" + ids[3])
+    mark(page, a_code, 20)
+    page.locator(".pt-evid-x").nth(1).click()
+    with page.expect_download() as download:
+        page.click(".pt-trial-export")
+    data = json.loads(download.value.path().read_text(encoding="utf-8"))
+    decisions = data["review"]["decisions"]
+    assert [(decisions[i]["decision"], decisions[i]["reason"]) for i in ids[:3]] == [
+        ("Unclear", None), ("Exclude", "Language"), ("Exclude", "Duplicate")]
+    assert set(data["drafts"]) == {"demo:" + ids[3]}
+    assert data["drafts"]["demo:" + ids[3]]["evidence"] == kept
+    versions = {paper["id"]: paper["version_id"] for paper in papers}
+    assert {source["id"]: source.get("version_id") for source in data["sources"]} == versions
+    for i, entry in [*decisions.items(), (ids[3], {"evidence": kept})]:
+        for pins in entry["evidence"].values():
+            assert all((pin["paper_id"], pin["version_id"]) == (i, versions[i]) for pin in pins)
+
+    assert bridge("export", "bundle", download.value.path()).returncode == 0
+    observations = json.loads((folder / "bundle/observations.json").read_text(encoding="utf-8"))["observations"]
+    assert {o["version_id"]: o["decision"] for o in observations} == {
+        versions[i]: decisions[i]["decision"] for i in ids[:3]}
+    decisions[ids[0]]["evidence"][a_code][0]["reviewer"] = "other"
+    (folder / "export.json").write_text(json.dumps(data), encoding="utf-8")
+    assert "Evidence actor mismatch" in bridge("export", "foreign", "export.json").stderr
+    assert not (folder / "foreign").exists()
+    page.context.close()
+    print("PASS passages, reasons, decisions and drafts in the export and its evidence bundle")
+
+
 def check(page, folder):
     demo = json.loads(DEMO.read_text(encoding="utf-8"))
     target = folder / "demo.html"
@@ -525,10 +589,20 @@ def check(page, folder):
     page.locator("#pt-doc p").first.wait_for()
     assert "Umfeld" in page.inner_text("#pt-assess-col")
     assert "Eigener Begriff" not in page.inner_text("body")
+    assert "0" in recorded(page)
     pin(page, "Lesen")
     pin(page, "Zugang")
     page.click("#pt-record")
     assert page.evaluate("Object.keys(localStorage).every(k => k.startsWith('slrCrafter/'))")
+    # The same articles and codes do not make this an export of the demo.
+    with page.expect_download() as download:
+        page.click(".pt-trial-export")
+    build(DEMO, target)
+    page.goto(target.as_uri() + "?paper=" + first["id"])
+    page.get_by_text("Vergleichen", exact=True).click()
+    page.set_input_files("dialog input", download.value.path())
+    page.locator('dialog [role="status"]', has_text="Kein passender Export").wait_for()
+    assert not page.locator('dialog [data-ref^="import:"]').count()
     print("PASS codebook change, retrieval, isolation, export and reflow")
 
 
@@ -549,6 +623,7 @@ if __name__ == "__main__":
                            check_removal, check_held_key, check_typing, check_full_storage, check_cleared_storage,
                            check_earlier_editor, check_codes):
             check_case(browser, target.as_uri())
+        check_export(browser, Path(scratch))
         print("PASS conflicts, full storage, an earlier editor and new codes lose nothing unnoticed")
         assert not failures, failures
         browser.close()

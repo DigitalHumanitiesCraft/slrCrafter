@@ -565,7 +565,6 @@ function syncLocal(write) {
             snapshot.shared = result.shared || Date.now().toString(36) + Math.random().toString(36).slice(2);
             Object.keys(localConflicts).forEach(function(key) { putLocalEntry(snapshot, key, localConflicts[key].theirs); });
             const text = JSON.stringify(snapshot);
-            if (project) EC.storeCodes();
             localStorage.setItem(storageKey(LS_KEY), text);
             lastLocalText = text;
             writeBack = false;
