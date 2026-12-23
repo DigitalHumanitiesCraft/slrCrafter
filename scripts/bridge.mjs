@@ -124,8 +124,8 @@ export function exportBundle(config, references, selections, saved, out) {
         for (const [code,level] of Object.entries(record.categories)) if (level && !record.evidence[code]?.length)
             unmarked.push({library,item,attachment,reference:ref.id,version,digest,work_id:paper.work_id,version_id:paper.version_id,
                 code,label:labelOf(code),level,actor:record.actor,reviewer:record.reviewer,decision:record.decision});
+        if (statements.length || unmarked.some(entry => entry.version_id === paper.version_id)) cited.set(String(reference),ref);
         if (!statements.length) continue;
-        cited.set(String(reference),ref);
         files.set(slug, `---
 type: distillate
 source-type: publication

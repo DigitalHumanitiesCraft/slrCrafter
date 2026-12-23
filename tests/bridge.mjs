@@ -64,4 +64,13 @@ const bound = {work_id:page.work_id,version_id:page.version_id};
 const again = structuredClone(saved);
 again.review.decisions = {[page.id]:{...record,...bound,evidence:{[first]:[{...pin,...bound,paper_id:page.id}]}}};
 exportBundle(config,ref,[wrapped],again,join(dir,'wrapped'));
+// A decision without any passage has no note, but its reference must accompany the entry.
+const silent = {...ref,id:2,title:'Opening hours'};
+const other = {...source,reference:2,item:'poster'};
+const quiet = create([ref,silent],[source,other]).papers.find(p => p.title === silent.title);
+const both = structuredClone(saved);
+both.review.decisions[quiet.id] = {...record,work_id:quiet.work_id,version_id:quiet.version_id,evidence:{}};
+exportBundle(config,[ref,silent],[source,other],both,join(dir,'silent'));
+const references = JSON.parse(readFileSync(join(dir,'silent/references/review.json')));
+assert.deepEqual(references.map(r => r.id).sort(),[1,2]);
 console.log('PASS CSL import, version checks, grounded quotes and overwrite protection');
