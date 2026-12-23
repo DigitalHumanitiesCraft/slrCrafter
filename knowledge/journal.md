@@ -20,6 +20,14 @@ Which review task should a new project support first? Record an example and a co
 
 ## Entries
 
+### 2026-12-23 Held key, codes after clearing and wording of a removal
+
+- Trigger: remarks of the review that passed the entry below.
+- Found: a held Enter key settled the next conflict unread, because the focus moves to it after a choice. A window put its added codes back into a cleared storage without a save. The banner read as if the article had been removed.
+- Changed: a repeated key event decides nothing, codes are put back only by a save, and the banner names the assessment.
+- Open: work removed on purpose after the storage was cleared can come back from another open window. [[specification#Several windows]] states this limit.
+- Evidence: the cases for the held key, the cleared storage and the removal in `tests/editor.py` fail on the earlier editor and pass on this one.
+
 ### 2026-12-23 Removals and typed text across windows
 
 - Trigger: a second independent review of the behaviour for several windows.

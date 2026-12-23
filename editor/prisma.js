@@ -565,6 +565,7 @@ function syncLocal(write) {
             snapshot.shared = result.shared || Date.now().toString(36) + Math.random().toString(36).slice(2);
             Object.keys(localConflicts).forEach(function(key) { putLocalEntry(snapshot, key, localConflicts[key].theirs); });
             const text = JSON.stringify(snapshot);
+            if (project) EC.storeCodes();
             localStorage.setItem(storageKey(LS_KEY), text);
             lastLocalText = text;
             writeBack = false;
@@ -6201,7 +6202,7 @@ function localVersionLabel(entry, other) {
 
 function localConflictHtml(key, mine) {
     return '<div class="pt-conflict" role="group" aria-label="Widerspruch zwischen zwei Fenstern">' +
-        '<p>Ein anderes Fenster hat ' + EC.escapeHtml(paperLabel(key.slice(key.indexOf(':') + 1))) +
+        '<p>Ein anderes Fenster hat die Bewertung zu ' + EC.escapeHtml(paperLabel(key.slice(key.indexOf(':') + 1))) +
         (holdsWork(localConflicts[key].theirs) ? ' ebenfalls geändert.' : ' entfernt.') + ' Deine Fassung ist noch nicht gespeichert. Welche soll bleiben?</p>' +
         '<button type="button" class="pt-btn pt-btn-sm" data-window="mine" data-entry="' + EC.escapeHtml(key) + '">Meine Fassung' + localVersionLabel(mine, localConflicts[key].theirs) + '</button>' +
         '<button type="button" class="pt-btn pt-btn-sm" data-window="other" data-entry="' + EC.escapeHtml(key) + '">Fassung des anderen Fensters' + localVersionLabel(localConflicts[key].theirs, mine) + '</button></div>';
@@ -6347,6 +6348,8 @@ function renderData(targetEl) {
         if (input) { input.focus(); input.select(); }
     });
     el.querySelectorAll('[data-window]').forEach(function(btn) {
+        // a held key would settle the next conflict unread, since the focus moves there
+        btn.addEventListener('keydown', function(e) { if (e.repeat) e.preventDefault(); });
         btn.addEventListener('click', function() {
             if (!resolveLocalConflict(btn.dataset.entry, btn.dataset.window === 'mine')) return;
             save().then(function() { renderData(); focusAfterChoice(); });

@@ -245,12 +245,43 @@ def check_removal(browser, url):
                 mark(first, b_code, 20)
                 deaf.click(remove)
             assert "Bewertung entfernt" in deaf.inner_text(".pt-conflict")
+            assert "hat die Bewertung zu „" in deaf.inner_text(".pt-conflict")
             deaf.click(f'[data-window="{keep}"]')
             kept = (keep == "mine") == (remover == "deaf")
             assert bool(stored(deaf)["drafts"].get("demo:" + one, {}).get("evidence")) != kept
             assert deaf.locator(".pt-conflict").count() == 0
             assert deaf.evaluate("document.activeElement !== document.body")
             first.context.close()
+
+
+def check_held_key(browser, url):
+    """A held Enter key settles one conflict, never the next one unread."""
+    (one, _), a_code, b_code = demo_case()
+    first, deaf = windows(browser, url, one, one)
+    # The second window changes both articles before it can store or read anything.
+    for page, start in ((deaf, 20), (first, 0)):
+        if page is deaf:
+            page.evaluate(FILL)
+        for number in (0, 1):
+            page.click(f'.pt-nav-item[data-i="{number}"]')
+            mark(page, a_code, start)
+        if page is deaf:
+            page.evaluate(FREE)
+    mark(deaf, b_code, 40)
+    theirs = stored(deaf)["drafts"]
+    banners = deaf.locator(".pt-conflict")
+    assert banners.count() == 2
+    deaf.locator('[data-window="mine"]').first.focus()
+    for _ in range(4):
+        deaf.keyboard.down("Enter")
+        deaf.wait_for_timeout(50)
+    deaf.keyboard.up("Enter")
+    assert banners.count() == 1
+    now = stored(deaf)["drafts"]
+    assert sum(now[key] == theirs[key] for key in theirs) == 1
+    deaf.keyboard.press("Enter")
+    assert banners.count() == 0
+    first.context.close()
 
 
 def check_typing(browser, url):
@@ -285,6 +316,7 @@ def check_cleared_storage(browser, url):
     """After the storage was cleared nothing is called saved, and saving puts the work back."""
     (one, two), a_code, b_code = demo_case()
     page, other = windows(browser, url, one, two)
+    add_code(page, "Eigener Code")
     for code in (a_code, b_code):
         mark(page, code, 0)
     page.click("#pt-record")
@@ -293,8 +325,10 @@ def check_cleared_storage(browser, url):
     page.locator("#pt-save-status", has_text="Nicht mehr gespeichert").wait_for()
     assert "0" in recorded(page)
     assert stored(page)["decisions"] == {}
+    assert not stored(page)["codes"]
     page.click("#pt-record")
     assert set(stored(page)["decisions"]) == {one}
+    assert [c["label"] for c in stored(page)["codes"]] == ["Eigener Code"]
     assert "1" in recorded(page)
     # Without a notice of the clearing, a new snapshot must not look like a removal.
     page.evaluate("localStorage.clear()")
@@ -512,7 +546,7 @@ if __name__ == "__main__":
         build(DEMO, target)
         check_annotations(tab, target.as_uri() + "?paper=hall")
         for check_case in (check_windows, check_conflict_keeps_one, check_conflict_is_not_saved,
-                           check_removal, check_typing, check_full_storage, check_cleared_storage,
+                           check_removal, check_held_key, check_typing, check_full_storage, check_cleared_storage,
                            check_earlier_editor, check_codes):
             check_case(browser, target.as_uri())
         print("PASS conflicts, full storage, an earlier editor and new codes lose nothing unnoticed")
