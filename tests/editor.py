@@ -229,6 +229,85 @@ def check_conflict_is_not_saved(browser, url):
     first.context.close()
 
 
+def check_removal(browser, url):
+    """A removal in one window and a change in the other wait for the reviewer, in both directions."""
+    (one, _), a_code, b_code = demo_case()
+    for remove, keep in ((".pt-evid-x", "mine"), ("#pt-discard", "other")):
+        for remover in ("first", "deaf"):
+            first, deaf = windows(browser, url, one, one)
+            mark(first, a_code, 0)
+            deaf.reload()
+            deaf.locator("#pt-doc p").first.wait_for()
+            if remover == "first":
+                first.click(remove)
+                mark(deaf, b_code, 20)
+            else:
+                mark(first, b_code, 20)
+                deaf.click(remove)
+            assert "Bewertung entfernt" in deaf.inner_text(".pt-conflict")
+            deaf.click(f'[data-window="{keep}"]')
+            kept = (keep == "mine") == (remover == "deaf")
+            assert bool(stored(deaf)["drafts"].get("demo:" + one, {}).get("evidence")) != kept
+            assert deaf.locator(".pt-conflict").count() == 0
+            assert deaf.evaluate("document.activeElement !== document.body")
+            first.context.close()
+
+
+def check_typing(browser, url):
+    """Text, cursor and focus survive a redraw caused by another window."""
+    (one, two), a_code, _ = demo_case()
+    page, other, _ = windows(browser, url, one, two, two)
+    page.check("#pt-override")
+    reason, code = "#pt-override-reason", "#pt-code-form input"
+    page.click(".pt-new-code summary")
+    for number, field in enumerate((reason, code, "#pt-corpus-q")):
+        page.click(field)
+        page.keyboard.type("Weil es")
+        page.keyboard.press("ArrowLeft")
+        page.keyboard.press("ArrowLeft")
+        page.keyboard.press("Shift+ArrowLeft")
+        if other.locator(".pt-new-code[open]").count():
+            other.click(".pt-new-code summary")
+        add_code(other, f"Neu {number}")
+        page.locator("#pt-assess-col .category-chip", has_text=f"Neu {number}").wait_for()
+        page.keyboard.type("-")
+        assert page.input_value(field) == "Weil-es"
+    page.fill("#pt-corpus-q", "")
+    page.click(code)
+    mark(other, a_code, 0)
+    page.wait_for_function("key => window.__PRISMA_TEST__.drafts()[key]", arg="demo:" + two)
+    assert page.input_value(code) == "Weil-es"
+    assert page.evaluate("document.activeElement.name") == "label"
+    page.context.close()
+
+
+def check_cleared_storage(browser, url):
+    """After the storage was cleared nothing is called saved, and saving puts the work back."""
+    (one, two), a_code, b_code = demo_case()
+    page, other = windows(browser, url, one, two)
+    for code in (a_code, b_code):
+        mark(page, code, 0)
+    page.click("#pt-record")
+    assert "1" in recorded(page)
+    other.evaluate("localStorage.clear()")
+    page.locator("#pt-save-status", has_text="Nicht mehr gespeichert").wait_for()
+    assert "0" in recorded(page)
+    assert stored(page)["decisions"] == {}
+    page.click("#pt-record")
+    assert set(stored(page)["decisions"]) == {one}
+    assert "1" in recorded(page)
+    # Without a notice of the clearing, a new snapshot must not look like a removal.
+    page.evaluate("localStorage.clear()")
+    other.goto(url + "?paper=" + two)
+    mark(other, a_code, 20)
+    page.locator("#pt-save-status", has_text="Nicht mehr gespeichert").wait_for()
+    assert stored(page)["decisions"] == {}
+    page.click("#pt-record")
+    assert set(stored(page)["decisions"]) == {one}
+    assert "demo:" + two in stored(page)["drafts"]
+    page.context.close()
+
+
 def check_full_storage(browser, url):
     """A failed save is announced, does not count as saved and can be repeated."""
     (one, two), a_code, b_code = demo_case()
@@ -246,13 +325,16 @@ def check_full_storage(browser, url):
     # An added code is refused rather than used under a key another window may assign.
     add_code(page, "Ohne Platz")
     assert "Ohne Platz" not in page.inner_text("#pt-assess-col")
+    assert "Browserspeicher ist voll" in page.evaluate("document.querySelector('#pt-code-form input').validationMessage")
     page.evaluate(FREE)
+    page.click("#pt-code-form button")
+    page.locator("#pt-assess-col .category-chip", has_text="Ohne Platz").wait_for()
     page.click("#pt-record")
     assert set(stored(page)["decisions"]) == {one}
     assert "1" in recorded(page)
     add_code(other, "Mit Platz")
     page.locator("#pt-assess-col", has_text="Mit Platz").wait_for()
-    assert [c["label"] for c in stored(page)["codes"]] == ["Mit Platz"]
+    assert [c["label"] for c in stored(page)["codes"]] == ["Ohne Platz", "Mit Platz"]
     page.context.close()
 
 
@@ -430,7 +512,8 @@ if __name__ == "__main__":
         build(DEMO, target)
         check_annotations(tab, target.as_uri() + "?paper=hall")
         for check_case in (check_windows, check_conflict_keeps_one, check_conflict_is_not_saved,
-                           check_full_storage, check_earlier_editor, check_codes):
+                           check_removal, check_typing, check_full_storage, check_cleared_storage,
+                           check_earlier_editor, check_codes):
             check_case(browser, target.as_uri())
         print("PASS conflicts, full storage, an earlier editor and new codes lose nothing unnoticed")
         assert not failures, failures

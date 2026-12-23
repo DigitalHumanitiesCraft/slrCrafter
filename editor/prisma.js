@@ -368,7 +368,6 @@ function serializeAll() {
     });
     return {
         schema: storageKey(LS_KEY),
-        shared: true, // written by an editor that reads the snapshot first (see mergeLocal)
         config: { reviewer: state.reviewer, reviewerSelected: !!state.reviewer, folder: folderIdentity },
         reviewers: reviewers,
         verifications: verifications,
@@ -390,6 +389,7 @@ let localConflicts = {};       // reviewer:paper -> { theirs, before }, until on
 let unsaved = {};              // reviewer:paper -> { record } for work that only this window holds
 let localProblem = '';         // why the last save in the browser failed
 let writeBack = false;         // this window holds work the snapshot has lost
+const STORAGE_CLEARED = 'Nicht mehr gespeichert. Der Browserspeicher wurde geleert. Bitte erneut speichern.';
 
 // The saved record and the draft of a paper form one entry, since saving turns one into the other.
 function localEntries(snapshot) {
@@ -435,10 +435,10 @@ function recordUnsaved(p) {
 }
 
 // Takes over what another window stored since. A paper changed in both windows stays as it is
-// here and in the storage until the reviewer chooses. Only a version that holds work can be
-// chosen, so no choice removes both. Returns null when nothing may be stored.
+// here and in the storage until the reviewer chooses. A removal is a version too when there was
+// work to remove, and the choice names it. Returns null when nothing may be stored.
 function mergeLocal() {
-    const result = { codes: 0, adopted: [], restored: [], found: false };
+    const result = { codes: 0, adopted: [], restored: [], found: false, fresh: false, shared: null };
     result.codes = project ? EC.syncCodes() : 0;
     if (result.codes < 0) return null;
     if (result.codes) applyCategorySchema();
@@ -452,6 +452,10 @@ function mergeLocal() {
     // The snapshot of another working folder is replaced, never mixed in (see bindFolder).
     if (folderIdentity && stored.config.folder && stored.config.folder !== folderIdentity) return result;
     const news = raw && raw !== lastLocalText;
+    // Snapshots of one storage carry the same mark. An earlier editor writes none, and a different
+    // one means that the storage was cleared meanwhile, so what is missing was not removed.
+    result.shared = raw && (stored.shared || base.shared);
+    result.fresh = !!(news && base.shared && stored.shared && base.shared !== stored.shared);
     if (!news && !Object.keys(localConflicts).length) return result;
     const mine = localEntries(serializeAll());
     const adopt = function(key, entry) {
@@ -463,13 +467,14 @@ function mergeLocal() {
         // A window still running an earlier editor stores its whole state without reading first.
         // What it lacks was not removed by a person.
         const older = base.shared && !stored.shared;
+        const unread = older || result.fresh; // written without knowledge of this window's work
         Object.keys(Object.assign({}, before, theirs)).forEach(function(key) {
-            if (sameLocal(theirs[key], before[key])) return;
+            if (sameLocal(theirs[key], before[key]) || result.fresh && !holdsWork(theirs[key])) return;
             const waiting = localConflicts[key];
             if (sameLocal(theirs[key], mine[key])) delete localConflicts[key];
             else if (older && holdsWork(mine[key]) && !holdsWork(theirs[key])) result.restored.push(key);
-            else if (waiting || older && holdsWork(mine[key]) || !sameLocal(mine[key], before[key])) {
-                localConflicts[key] = { theirs: theirs[key] || {}, before: waiting ? waiting.before : older ? null : before[key] || {} };
+            else if (waiting || unread && holdsWork(mine[key]) || !sameLocal(mine[key], before[key])) {
+                localConflicts[key] = { theirs: theirs[key] || {}, before: waiting ? waiting.before : unread ? null : before[key] || {} };
                 result.found = true;
             } else adopt(key, theirs[key]);
         });
@@ -481,9 +486,10 @@ function mergeLocal() {
     }
     Object.keys(localConflicts).forEach(function(key) {
         const conflict = localConflicts[key];
-        // the own changes were discarded, or one side holds nothing
-        if (!holdsWork(mine[key]) || conflict.before && sameLocal(mine[key], conflict.before)) adopt(key, conflict.theirs);
-        else if (holdsWork(conflict.theirs)) return;
+        const own = holdsWork(mine[key]), other = holdsWork(conflict.theirs), removed = holdsWork(conflict.before);
+        // the own changes were discarded, or this window never held work on the paper
+        if (conflict.before && sameLocal(mine[key], conflict.before) || !own && !(other && removed)) adopt(key, conflict.theirs);
+        else if (other || removed) return;
         else writeBack = true;
         delete localConflicts[key];
     });
@@ -512,14 +518,51 @@ function trackUnsaved(complete) {
     });
 }
 
+// Another window can redraw what the person is using here. Text not yet taken over, the cursor
+// and the focus are put back into the new elements.
+function keepInput(redraw) {
+    const active = document.activeElement, key = focusKey(active);
+    const inBanner = !!(active && active.closest && active.closest('.pt-conflict'));
+    const range = active && typeof active.selectionStart === 'number' &&
+        [active.selectionStart, active.selectionEnd, active.selectionDirection, active.scrollTop];
+    const typed = Array.from(document.querySelectorAll('#pt-code-form [name], #pt-reviewer-key')).map(function(field) {
+        return [focusKey(field), field.value];
+    });
+    const adding = document.querySelector('.pt-new-code[open]');
+    redraw();
+    const details = document.querySelector('.pt-new-code');
+    if (adding && details) details.open = true;
+    typed.forEach(function(entry) {
+        const field = document.querySelector(entry[0]);
+        if (field && field.value !== entry[1]) field.value = entry[1];
+    });
+    if (!active || active.isConnected) return;
+    const again = key && document.querySelector(key);
+    if (again) {
+        again.focus({ preventScroll: true });
+        if (range) { again.setSelectionRange(range[0], range[1], range[2]); again.scrollTop = range[3]; }
+    } else if (inBanner) focusAfterChoice();
+}
+
+// The banner is gone after a choice: the next one, else the open paper in the list below it.
+function focusAfterChoice() {
+    const target = document.querySelector('[data-window]') || document.querySelector('.pt-nav-item.active') ||
+        document.getElementById('pt-record');
+    if (target) target.focus();
+}
+
 // Reads what other windows stored, writes this window's state where asked and shows the outcome.
 function syncLocal(write) {
     const waiting = Object.keys(localConflicts).length, failed = localProblem, shown = JSON.stringify(unsaved);
     const result = mergeLocal();
     localProblem = result ? '' : 'Nicht gespeichert. Bitte Testdaten exportieren.';
-    if (result && (write || writeBack || failed)) { // a failed save is retried
+    // After the storage was cleared only this window still holds its work. It is not put back
+    // unasked, because a person may have wanted that.
+    const cleared = result && !write && (result.fresh || !lastLocalText && !failed || failed === STORAGE_CLEARED);
+    if (result && !cleared && (write || writeBack || failed)) { // a failed save is retried
         try {
             const snapshot = serializeAll();
+            snapshot.shared = result.shared || Date.now().toString(36) + Math.random().toString(36).slice(2);
             Object.keys(localConflicts).forEach(function(key) { putLocalEntry(snapshot, key, localConflicts[key].theirs); });
             const text = JSON.stringify(snapshot);
             localStorage.setItem(storageKey(LS_KEY), text);
@@ -530,7 +573,8 @@ function syncLocal(write) {
             localProblem = 'Nicht gespeichert. Der Browserspeicher ist voll oder gesperrt.' + (trialMode ? ' Bitte Testdaten exportieren.' : '');
         }
     }
-    trackUnsaved(!localProblem);
+    trackUnsaved(!localProblem && !cleared);
+    if (cleared && Object.keys(unsaved).length) localProblem = STORAGE_CLEARED;
     const { codes, adopted, restored, found } = result || { codes: 0, adopted: [], restored: [], found: false };
     const held = Object.keys(localConflicts).length, changed = shown !== JSON.stringify(unsaved);
     if (localProblem) { if (saveStatus.message !== localProblem) setSaveStatus('error', localProblem); }
@@ -539,14 +583,18 @@ function syncLocal(write) {
     else if (waiting && !held) setSaveStatus('saved', adopted.length ? 'Fassung des anderen Fensters übernommen.' : 'Deine Fassung ist gespeichert.');
     else if (failed && saveStatus.message === failed) setSaveStatus('saved', 'Wieder im Browser gespeichert.');
     const open = papers.find(function(p) { return p.id === work.pid; });
-    if (codes || adopted.indexOf(draftKey(work.pid)) !== -1) {
-        // open dialogs refer to evidence of the replaced draft
-        document.querySelectorAll('dialog.pt-annotations').forEach(function(el) { el.remove(); });
-        if (open) work = draftFor(open);
-        refreshAssess();
-    } else if (!write && changed) refreshAssess(); // whoever saves refreshes the assessment itself
-    if (codes || adopted.length || changed) refreshCorpusList();
-    if (waiting || held) renderData();
+    const replaced = adopted.indexOf(draftKey(work.pid)) !== -1;
+    keepInput(function() {
+        if (replaced) {
+            // open dialogs refer to evidence of the replaced draft
+            document.querySelectorAll('dialog.pt-annotations').forEach(function(el) { el.remove(); });
+            if (open) work = draftFor(open);
+        }
+        // whoever saves refreshes the assessment itself
+        if (codes || replaced || !write && changed) refreshAssess();
+        if (codes || adopted.length || changed) refreshCorpusList();
+        if (waiting || held) renderData();
+    });
     return !localProblem;
 }
 
@@ -560,7 +608,7 @@ function validLocalRecord(record) {
 // The usable parts of a browser snapshot. Everything else in it is dropped.
 function parseLocal(raw) {
     const o = JSON.parse(raw);
-    const out = { shared: o.shared === true, config: o.config || {}, reviewers: {}, verifications: {}, drafts: {} };
+    const out = { shared: o.shared, config: o.config || {}, reviewers: {}, verifications: {}, drafts: {} };
     const reviewers = o.reviewers && typeof o.reviewers === 'object' ? o.reviewers : {};
     Object.keys(reviewers).forEach(function(key) {
         if (!isReviewerId(key) || !reviewers[key] || typeof reviewers[key] !== 'object') return;
@@ -2285,8 +2333,11 @@ window.initializePrisma = function() {
         pageListenersBound = true;
         window.addEventListener('popstate', restoreFromUrl);
         window.addEventListener('storage', function(e) {
-            if (canEdit() && (e.key === storageKey(LS_KEY) || project && e.key === EC.codesKey)) syncLocal(false);
+            // no key means that the whole storage was cleared
+            if (canEdit() && (e.key === null || e.key === storageKey(LS_KEY) || project && e.key === EC.codesKey)) syncLocal(false);
         });
+        // clearing the storage in the browser settings reports nothing
+        document.addEventListener('visibilitychange', function() { if (!document.hidden && canEdit()) syncLocal(false); });
         // unsaved work exists in this window only
         window.addEventListener('beforeunload', function(e) { if (Object.keys(unsaved).length) e.preventDefault(); });
         document.addEventListener('keydown', function(e) {
@@ -5034,8 +5085,9 @@ function saveGate(p) {
     const reasons = draftReasons(p, subject, mode);
     if (localConflicts[draftKey(p.id)])
         return { ok: false, mode: mode, storage: 'Nicht gespeichert. Zuerst eine der beiden Fassungen wählen', reasons: [], label: 'Nicht gespeichert' };
-    if (mode === 'none' && recordUnsaved(p))
-        return { ok: true, mode: 'file', storage: '', reasons: [], label: 'Nicht gespeichert, erneut versuchen' };
+    // the open draft may be incomplete, the work of the other papers is stored all the same
+    if (mode === 'none' && recordUnsaved(p) || (mode === 'none' || reasons.length) && trialMode && localProblem && Object.keys(unsaved).length)
+        return { ok: true, mode: 'file', storage: '', reasons: reasons, label: 'Nicht gespeichert, erneut versuchen' };
     // records held only in the browser (a restored recovery, a failed write) are written
     // by the same save action while the open paper is unchanged, also when that paper
     // has no record yet and its untouched draft would itself be incomplete
@@ -5489,10 +5541,15 @@ function anFieldHtml(f, value, undecidable, readOnly) {
     return h;
 }
 
-// Focus survives the re-render of the rail: the element is found again by a stable key.
+// Focus survives a re-render: the element is found again by a stable key.
 function focusKey(el) {
-    if (!el || !el.closest || !el.closest('#pt-assess-col')) return null;
+    if (!el || !el.closest || !el.closest('#prisma-root')) return null;
     if (el.id) return '#' + el.id;
+    if (el.dataset.window) return '[data-window="' + el.dataset.window + '"][data-entry="' + el.dataset.entry + '"]';
+    if (el.dataset.filter) return '[data-filter="' + el.dataset.filter + '"]';
+    if (el.dataset.status) return '.pt-nav [data-status="' + el.dataset.status + '"]';
+    if (el.classList.contains('pt-nav-item')) return '.pt-nav-item[data-i="' + el.dataset.i + '"]';
+    if (el.dataset.anFree) return '[data-an-free="' + el.dataset.anFree + '"]';
     if (el.name && el.closest('#pt-code-form')) return '#pt-code-form [name="' + el.name + '"]';
     if (el.dataset.anUndec) return '[data-an-undec="' + el.dataset.anUndec + '"]';
     if (el.dataset.anField && el.dataset.anValue) return '[data-an-field="' + el.dataset.anField + '"][data-an-value="' + el.dataset.anValue + '"]';
@@ -5504,24 +5561,13 @@ function focusKey(el) {
 function refreshAssess() {
     const col = document.getElementById('pt-assess-col');
     if (!col) return;
-    const key = focusKey(document.activeElement);
     const p = papers[state.index];
-    // an update from another window must not clear a code name being typed
-    const typed = document.getElementById('pt-code-form');
-    col.innerHTML = railHtml(p);
-    const form = document.getElementById('pt-code-form');
-    if (typed && form && typed.elements.label.value) {
-        form.elements.label.value = typed.elements.label.value;
-        form.elements.group.value = typed.elements.group.value;
-        form.closest('details').open = true;
-    }
-    bindAssess(p);
-    refreshAnnotations();
-    refreshSaveGate();
-    if (key) {
-        const again = col.querySelector(key);
-        if (again && typeof again.focus === 'function') again.focus();
-    }
+    keepInput(function() {
+        col.innerHTML = railHtml(p);
+        bindAssess(p);
+        refreshAnnotations();
+        refreshSaveGate();
+    });
 }
 
 // The dock carries the save action; it is refreshed without re-rendering the rail.
@@ -5720,6 +5766,8 @@ function attachScreening(p) {
 
 function bindAssess(p) {
     const form = document.getElementById('pt-code-form');
+    // the message of a refused code would otherwise block the next attempt
+    if (form) form.noValidate = true;
     if (project && form) form.onsubmit = function(e) {
         e.preventDefault();
         const problem = EC.addCode(form.elements.label.value.trim(), form.elements.group.value);
@@ -6132,7 +6180,7 @@ function conflictSideLabel(record) {
 // Names what one version holds and the other does not, so the choice is not taken blind.
 function localVersionLabel(entry, other) {
     const version = entry.draft || entry.record, rival = other.draft || other.record || {};
-    if (!version) return ': ohne Bewertung';
+    if (!holdsWork(entry)) return ': Bewertung entfernt';
     const level = function(v, c) { return catLevel((v.cats || v.categories || {})[c]); };
     const state = [entry.draft ? 'Entwurf' : version.decision], only = [];
     if (version.reason) state.push(reasonLabel(version.reason));
@@ -6154,7 +6202,7 @@ function localVersionLabel(entry, other) {
 function localConflictHtml(key, mine) {
     return '<div class="pt-conflict" role="group" aria-label="Widerspruch zwischen zwei Fenstern">' +
         '<p>Ein anderes Fenster hat ' + EC.escapeHtml(paperLabel(key.slice(key.indexOf(':') + 1))) +
-        ' ebenfalls geändert. Deine Fassung ist noch nicht gespeichert. Welche soll bleiben?</p>' +
+        (holdsWork(localConflicts[key].theirs) ? ' ebenfalls geändert.' : ' entfernt.') + ' Deine Fassung ist noch nicht gespeichert. Welche soll bleiben?</p>' +
         '<button type="button" class="pt-btn pt-btn-sm" data-window="mine" data-entry="' + EC.escapeHtml(key) + '">Meine Fassung' + localVersionLabel(mine, localConflicts[key].theirs) + '</button>' +
         '<button type="button" class="pt-btn pt-btn-sm" data-window="other" data-entry="' + EC.escapeHtml(key) + '">Fassung des anderen Fensters' + localVersionLabel(localConflicts[key].theirs, mine) + '</button></div>';
 }
@@ -6301,7 +6349,7 @@ function renderData(targetEl) {
     el.querySelectorAll('[data-window]').forEach(function(btn) {
         btn.addEventListener('click', function() {
             if (!resolveLocalConflict(btn.dataset.entry, btn.dataset.window === 'mine')) return;
-            save().then(function() { renderData(); });
+            save().then(function() { renderData(); focusAfterChoice(); });
             renderScreening();
         });
     });
@@ -6533,7 +6581,12 @@ const TEST_HOOK = {
     selectReviewer: selectReviewer, importReviewerPayload: importReviewerPayload,
     canEdit: canEdit, setEditMode: setEditMode,
     // A governed transfer of an agent packet runs as an agent session (ADR-044 refuses agent keys to humans).
-    setRunActor: function(actor) { runActor = actor === 'agent' ? 'agent' : 'human'; },
+    // Only a test changes the actor of a running window. Each actor has a storage of its own.
+    setRunActor: function(actor) {
+        runActor = actor === 'agent' ? 'agent' : 'human';
+        lastLocalText = localStorage.getItem(storageKey(LS_KEY));
+        localConflicts = {};
+    },
     reviewerEnvelope: function(key) { return reviewerEnvelopes[key] ? JSON.parse(JSON.stringify(reviewerEnvelopes[key])) : null; },
     setReviewerEnvelope: function(key, payload) { reviewerEnvelopes[key] = JSON.parse(JSON.stringify(payload)); },
     validateReviewerPayload: validateReviewerPayload, save: save, saveStatus: function() { return saveStatus; },

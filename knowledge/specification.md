@@ -22,13 +22,17 @@ The supplied configuration requires two nonempty groups. Try one clear case and 
 
 ## Several windows
 
-All windows of a project at the same address share one browser storage. Every save first reads what another window has stored since and keeps it. Open windows take over a change as soon as it is stored. The saved decision and the draft of an article count as one entry. When two windows have changed the same article independently, the storage keeps the version that was stored first. The other window shows both versions with the passages that differ, and the reviewer chooses. The display follows every further change. A version without any coding cannot be chosen, so discarding the own draft takes over the other version. Until the choice the second version exists only in its window, and the browser asks before that window closes.
+All windows of a project at the same address share one browser storage. Every save first reads what another window has stored since and keeps it. Open windows take over a change as soon as it is stored. The saved decision and the draft of an article count as one entry. When two windows have changed the same article independently, the storage keeps the version that was stored first. The other window shows both versions with the passages that differ, and the reviewer chooses. The display follows every further change. A removal counts as a version when there was work to remove, and the choice calls it removed. A window that never held stored work on the article takes over the other version when its own draft is discarded. Until the choice the second version exists only in its window, and the browser asks before that window closes.
 
 The editor calls a decision saved only when the storage holds it. During a conflict and after a failed write, the message, the article list, the count of recorded articles and the assessment say that it is not saved. Saving is repeated with the next change or with the save button. When another article is stored during a conflict, the message names both.
 
-The key of an added code is its place in the codebook, so codes stored by another window come first. A code that cannot be stored is not created, because another window could give its key to a different code. The same label is accepted once across both groups.
+A change from another window can redraw the list and the assessment. Text being typed, the cursor and the focus stay where they are.
 
-A window that still runs an editor from before this rule writes its whole state without reading. The current editor recognises such a snapshot by the missing field `shared`, puts back the work it lacks and asks the reviewer to close the earlier window. This needs one open window with the current editor. A removal stored by the current editor counts.
+When the browser storage is cleared, an open window keeps its work and says that it is no longer saved. It stores the work again with the next change or with the save button, not on its own, because the storage may have been cleared on purpose. Snapshots of one storage carry the same mark in the field `shared`, which tells a cleared storage from a removal.
+
+The key of an added code is its place in the codebook, so codes stored by another window come first. A code that cannot be stored is not created, because another window could give its key to a different code. The message names the storage, and the same name is accepted once there is space. The same label is accepted once across both groups.
+
+A window that still runs an editor from before this rule writes its whole state without reading. The current editor recognises such a snapshot by the missing field `shared`, puts back the work it lacks and asks the reviewer to close the earlier window. This needs one open window with the current editor. A removal stored by the current editor counts. An earlier window can still bring back a removed draft, and it can store another code under a key already in use. In that case the current window stops saving and asks for an export and a reload.
 
 ## Local exchange with Zotero and Grounded Vault
 

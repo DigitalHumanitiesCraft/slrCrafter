@@ -20,6 +20,14 @@ Which review task should a new project support first? Record an example and a co
 
 ## Entries
 
+### 2026-12-23 Removals and typed text across windows
+
+- Trigger: a second independent review of the behaviour for several windows.
+- Found: a removed passage or draft came back without a question when the other window still showed it and changed the article. A redraw caused by another window put the cursor at the start of the field being typed in. A refused code name stayed blocked after space was free. The focus was lost after a choice. After the storage was cleared, a window went on saying that its work was saved, and a new window could make it drop that work.
+- Changed: [[specification#Several windows]] describes the choice between removed and changed, the kept text and the cleared storage.
+- Decided: work is not put back unasked after the storage was cleared, since a person may have wanted that.
+- Evidence: the new cases in `tests/editor.py` fail on the earlier editor and pass on this one.
+
 ### 2026-12-23 Conflicts and failed saves after a review
 
 - Trigger: an independent review of the two corrections below.

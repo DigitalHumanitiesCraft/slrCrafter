@@ -68,10 +68,14 @@
             // the same code may just have come from the other window
             if (known && taken > 0) return '';
             if (known || !label) return 'Bitte einen neuen, eindeutigen Code eingeben.';
+            if (taken < 0 && error.textContent) return error.textContent;
             try {
                 if (taken < 0) throw Error();
                 localStorage.setItem(storage, JSON.stringify([...extra, {label, group}]));
-            } catch { return 'Der Code lässt sich nicht speichern und wurde nicht angelegt.'; }
+            } catch {
+                return 'Der Browserspeicher ist voll oder gesperrt, der Code wurde nicht angelegt. ' +
+                    'Bitte Testdaten exportieren, Speicher freigeben oder für diese Seite erlauben und erneut versuchen.';
+            }
             append(label, group);
             return '';
         }
