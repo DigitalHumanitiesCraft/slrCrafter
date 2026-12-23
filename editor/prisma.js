@@ -382,10 +382,95 @@ function storageKey(key) {
     return key + (trialMode ? '/trial/' : '/work/') + runActor + '/v2';
 }
 
-function saveLocal() {
-    if (!canEdit()) return false;
+// All windows share one browser snapshot. The text this window last read or wrote tells its
+// own changes from those of another window, so a save never puts back an older state.
+let lastLocalText = null;
+let localConflicts = {};       // reviewer:paper -> version of the other window, until one is chosen
+
+// The saved record and the draft of a paper form one entry, since saving turns one into the other.
+function localEntries(snapshot) {
+    const entries = {};
+    Object.keys(snapshot.reviewers).forEach(function(owner) {
+        Object.keys(snapshot.reviewers[owner]).forEach(function(pid) {
+            entries[draftKey(pid, owner)] = { record: snapshot.reviewers[owner][pid] };
+        });
+    });
+    Object.keys(snapshot.drafts).forEach(function(key) {
+        entries[key] = Object.assign({}, entries[key], { draft: snapshot.drafts[key] });
+    });
+    return entries;
+}
+
+function putLocalEntry(target, key, entry) {
+    const owner = key.split(':', 1)[0], pid = key.slice(owner.length + 1);
+    // a copy, because the snapshot shares its tracks with the state
+    const track = target.reviewers[owner] = Object.assign({}, target.reviewers[owner]);
+    if (entry.record) track[pid] = entry.record; else delete track[pid];
+    if (entry.draft) target.drafts[key] = entry.draft; else delete target.drafts[key];
+}
+
+// Takes over what another window stored since. A paper changed in both windows stays as it is
+// here and in the storage until the reviewer chooses. Returns false when nothing may be stored.
+function mergeLocal() {
+    let raw = null, stored = null, base = null;
     try {
-        localStorage.setItem(storageKey(LS_KEY), JSON.stringify(serializeAll()));
+        raw = localStorage.getItem(storageKey(LS_KEY));
+        if (!raw || raw === lastLocalText) return true;
+        stored = parseLocal(raw);
+        base = parseLocal(lastLocalText || '{}');
+    } catch (e) { return true; } // an unreadable snapshot is replaced
+    // The snapshot of another working folder is replaced, never mixed in (see bindFolder).
+    if (folderIdentity && stored.config.folder && stored.config.folder !== folderIdentity) return true;
+    const codes = project ? EC.syncCodes() : 0;
+    if (codes < 0) return false;
+    if (codes) applyCategorySchema();
+    const text = function(entry) { return JSON.stringify(entry || {}); };
+    const theirs = localEntries(stored), before = localEntries(base), mine = localEntries(serializeAll());
+    const adopted = [], waiting = Object.keys(localConflicts).length;
+    let found = false;
+    Object.keys(Object.assign({}, before, theirs)).forEach(function(key) {
+        if (text(theirs[key]) === text(before[key])) return;
+        if (text(theirs[key]) === text(mine[key])) { delete localConflicts[key]; return; }
+        if (localConflicts[key] || text(mine[key]) !== text(before[key])) {
+            localConflicts[key] = theirs[key] || {};
+            found = true;
+            return;
+        }
+        putLocalEntry({ reviewers: state.reviewers, drafts: drafts }, key, theirs[key] || {});
+        adopted.push(key);
+    });
+    Object.keys(stored.verifications).forEach(function(key) {
+        adoptVerifications(key, { verifications: stored.verifications[key] });
+    });
+    lastLocalText = raw;
+    if (codes || adopted.indexOf(draftKey(work.pid)) !== -1) {
+        const open = papers.find(function(p) { return p.id === work.pid; });
+        // open dialogs refer to evidence of the replaced draft
+        document.querySelectorAll('dialog.pt-annotations').forEach(function(el) { el.remove(); });
+        if (open) work = draftFor(open);
+        refreshAssess();
+    }
+    if (codes || adopted.length) refreshCorpusList();
+    if (found || waiting !== Object.keys(localConflicts).length) renderData();
+    if (found) announce('Ein anderes Fenster hat dasselbe Dokument geändert.');
+    return true;
+}
+
+function resolveLocalConflict(key, keepMine) {
+    if (!canEdit() || !localConflicts[key]) return false;
+    if (!keepMine) putLocalEntry({ reviewers: state.reviewers, drafts: drafts }, key, localConflicts[key]);
+    delete localConflicts[key];
+    return true;
+}
+
+function saveLocal() {
+    if (!canEdit() || !mergeLocal()) return false;
+    try {
+        const snapshot = serializeAll();
+        Object.keys(localConflicts).forEach(function(key) { putLocalEntry(snapshot, key, localConflicts[key]); });
+        const text = JSON.stringify(snapshot);
+        localStorage.setItem(storageKey(LS_KEY), text);
+        lastLocalText = text;
         return true;
     } catch (e) {
         console.warn('[PRISMA] local save failed:', e.message);
@@ -398,11 +483,41 @@ function validLocalRecord(record) {
         ['Include', 'Exclude', 'Unclear'].indexOf(record.decision) !== -1);
 }
 
+// The usable parts of a browser snapshot. Everything else in it is dropped.
+function parseLocal(raw) {
+    const o = JSON.parse(raw);
+    const out = { config: o.config || {}, reviewers: {}, verifications: {}, drafts: {} };
+    const reviewers = o.reviewers && typeof o.reviewers === 'object' ? o.reviewers : {};
+    Object.keys(reviewers).forEach(function(key) {
+        if (!isReviewerId(key) || !reviewers[key] || typeof reviewers[key] !== 'object') return;
+        const track = {};
+        Object.keys(reviewers[key]).forEach(function(pid) {
+            if (validLocalRecord(reviewers[key][pid])) track[pid] = reviewers[key][pid];
+        });
+        out.reviewers[key] = track;
+    });
+    if (o.verifications && typeof o.verifications === 'object')
+        Object.keys(o.verifications).forEach(function(key) {
+            if (Array.isArray(o.verifications[key])) out.verifications[key] = o.verifications[key];
+        });
+    if (o.drafts && typeof o.drafts === 'object')
+        Object.keys(o.drafts).forEach(function(key) {
+            const draft = o.drafts[key];
+            const owner = key.split(':', 1)[0];
+            if (!isReviewerId(owner) || reservedKey(owner)) return;
+            // a draft an older build seeded from an agent record carries the agent's
+            // codes and is dropped, so no AI pre-assessment reaches a human session (ADR-044)
+            if (draft && typeof draft === 'object' && draftKey(draft.pid, owner) === key && draft.cats && typeof draft.cats === 'object' && draft.seed !== 'agent')
+                out.drafts[key] = Object.assign(emptyWork(draft.pid), draft, { dirty: true });
+        });
+    return out;
+}
+
 function loadLocal() {
     try {
         const raw = localStorage.getItem(storageKey(LS_KEY));
         if (!raw) return;
-        const o = JSON.parse(raw);
+        const o = parseLocal(raw);
         if (o.config) {
             // Older builds silently defaulted everyone to reviewer1. Only an explicit
             // selection marker and a filename-safe key are trusted during migration.
@@ -410,30 +525,10 @@ function loadLocal() {
                 state.reviewer = normalizedReviewerKey(o.config.reviewer);
             if (typeof o.config.folder === 'string') folderIdentity = o.config.folder;
         }
-        const reviewers = o.reviewers && typeof o.reviewers === 'object' ? o.reviewers : {};
-        state.reviewers = {};
-        Object.keys(reviewers).forEach(function(key) {
-            if (!isReviewerId(key) || !reviewers[key] || typeof reviewers[key] !== 'object') return;
-            const track = {};
-            Object.keys(reviewers[key]).forEach(function(pid) {
-                if (validLocalRecord(reviewers[key][pid])) track[pid] = reviewers[key][pid];
-            });
-            state.reviewers[key] = track;
-        });
-        if (o.verifications && typeof o.verifications === 'object')
-            Object.keys(o.verifications).forEach(function(key) {
-                if (Array.isArray(o.verifications[key])) verificationRecords[key] = o.verifications[key];
-            });
-        if (o.drafts && typeof o.drafts === 'object')
-            Object.keys(o.drafts).forEach(function(key) {
-                const draft = o.drafts[key];
-                const owner = key.split(':', 1)[0];
-                if (!isReviewerId(owner) || reservedKey(owner)) return;
-                // a draft an older build seeded from an agent record carries the agent's
-                // codes and is dropped, so no AI pre-assessment reaches a human session (ADR-044)
-                if (draft && typeof draft === 'object' && draftKey(draft.pid, owner) === key && draft.cats && typeof draft.cats === 'object' && draft.seed !== 'agent')
-                    drafts[key] = Object.assign(emptyWork(draft.pid), draft, { dirty: true });
-            });
+        state.reviewers = o.reviewers;
+        Object.assign(verificationRecords, o.verifications);
+        Object.assign(drafts, o.drafts);
+        lastLocalText = raw;
         if (state.reviewer) saveStatus = trialMode ? {
             kind: 'ready',
             message: 'Isolierter Testlauf aus diesem Browser geladen.'
@@ -452,6 +547,10 @@ function save() {
     const localOk = saveLocal();
     if (!state.reviewer) {
         setSaveStatus('needs-reviewer', 'Kürzel festlegen, bevor gespeichert wird.');
+        return Promise.resolve(false);
+    }
+    if (Object.keys(localConflicts).length) {
+        setSaveStatus('error', 'Widerspruch zu einem anderen Fenster. Bitte zuerst eine Fassung wählen.');
         return Promise.resolve(false);
     }
     if (trialMode) {
@@ -828,6 +927,7 @@ async function bindFolder(handle) {
         });
         reviewerFileErrors = {};
         reviewerConflicts = {};
+        localConflicts = {};
         reviewerRecoveryPending = {};
         agentTrack = { reviewer: null, records: {} };
         work = emptyWork(null);
@@ -2107,6 +2207,9 @@ window.initializePrisma = function() {
     if (!pageListenersBound) {
         pageListenersBound = true;
         window.addEventListener('popstate', restoreFromUrl);
+        window.addEventListener('storage', function(e) { if (e.key === storageKey(LS_KEY) && canEdit()) mergeLocal(); });
+        // an undecided version exists in this window only
+        window.addEventListener('beforeunload', function(e) { if (Object.keys(localConflicts).length) e.preventDefault(); });
         document.addEventListener('keydown', function(e) {
             if (document.querySelector('dialog.pt-annotations[open]')) return;
             if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || String(e.key).toLowerCase() !== 's' || !canEdit()) return;
@@ -5931,6 +6034,34 @@ function conflictSideLabel(record) {
     return ': ' + EC.escapeHtml(parts.join(', '));
 }
 
+// Names what one version holds and the other does not, so the choice is not taken blind.
+function localVersionLabel(entry, other) {
+    const version = entry.draft || entry.record, rival = other.draft || other.record || {};
+    if (!version) return ': ohne Bewertung';
+    const level = function(v, c) { return catLevel((v.cats || v.categories || {})[c]); };
+    const state = [entry.draft ? 'Entwurf' : version.decision], only = [];
+    if (version.reason) state.push(reasonLabel(version.reason));
+    ALL_CATS.forEach(function(c) {
+        const has = level(version, c);
+        if (has !== level(rival, c)) state.push(CAT_LABELS[c] + ' ' + ['nein', 'teilweise', 'ja'][has]);
+        const known = ((rival.evidence || {})[c] || []).map(function(ev) { return JSON.stringify(ev); });
+        ((version.evidence || {})[c] || []).forEach(function(ev) {
+            if (known.indexOf(JSON.stringify(ev)) === -1)
+                only.push(CAT_LABELS[c] + ' „' + String(ev.snippet || ev.term || '').slice(0, 60) + '“');
+        });
+    });
+    if (only.length) state.push('nur hier ' + only.slice(0, 3).join(', ') + (only.length > 3 ? ' und ' + (only.length - 3) + ' weitere' : ''));
+    return ': ' + EC.escapeHtml(state.join(', '));
+}
+
+function localConflictHtml(key, mine) {
+    return '<div class="pt-conflict" role="group" aria-label="Widerspruch zwischen zwei Fenstern">' +
+        '<p>Ein anderes Fenster hat ' + EC.escapeHtml(paperLabel(key.slice(key.indexOf(':') + 1))) +
+        ' ebenfalls geändert. Deine Fassung ist noch nicht gespeichert. Welche soll bleiben?</p>' +
+        '<button type="button" class="pt-btn pt-btn-sm" data-window="mine" data-entry="' + EC.escapeHtml(key) + '">Meine Fassung' + localVersionLabel(mine, localConflicts[key]) + '</button>' +
+        '<button type="button" class="pt-btn pt-btn-sm" data-window="other" data-entry="' + EC.escapeHtml(key) + '">Fassung des anderen Fensters' + localVersionLabel(localConflicts[key], mine) + '</button></div>';
+}
+
 function renderData(targetEl) {
     const el = targetEl || document.getElementById('pt-data-inline'); if (!el) return;
     if (acceptanceMode) {
@@ -6038,6 +6169,11 @@ function renderData(targetEl) {
         h += '<div class="pt-conflict" role="group" aria-label="Widerspruch auflösen">' +
             '<button type="button" class="pt-btn pt-btn-sm" data-keep="disk">Dateistand übernehmen' + conflictSideLabel(conflict.disk) + '</button>' +
             '<button type="button" class="pt-btn pt-btn-sm" data-keep="local">Browserstand übernehmen' + conflictSideLabel(conflict.local) + '</button></div>';
+    const held = Object.keys(localConflicts);
+    if (held.length) {
+        const mine = localEntries(serializeAll());
+        held.forEach(function(key) { h += localConflictHtml(key, mine[key] || {}); });
+    }
     if (secondTabNotice && !trialMode) h += '<p class="pt-save-status pt-save-dirty">' + EC.escapeHtml(secondTabNotice) + '</p>';
     el.innerHTML = h;
     const exportBtn = el.querySelector('.pt-trial-export');
@@ -6064,6 +6200,13 @@ function renderData(targetEl) {
         renderData(el);
         const input = el.querySelector('#pt-reviewer-key');
         if (input) { input.focus(); input.select(); }
+    });
+    el.querySelectorAll('[data-window]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            if (!resolveLocalConflict(btn.dataset.entry, btn.dataset.window === 'mine')) return;
+            save().then(function() { renderData(); });
+            renderScreening();
+        });
     });
     el.querySelectorAll('[data-keep]').forEach(function(btn) {
         btn.addEventListener('click', function() {

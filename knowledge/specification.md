@@ -8,7 +8,7 @@ method:
   url: https://dhcraft.org/Promptotyping/
 status: complete
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-23
 language: en
 ---
 
@@ -19,6 +19,10 @@ The builder embeds a trusted project, styles and scripts into one HTML file. The
 For exploratory screening, reviewers can mark the passage that informed a provisional judgement. Keep a separate record of search runs, eligibility rules and reasons for stopping or continuing. The portable example demonstrates coding and comparison only.
 
 The supplied configuration requires two nonempty groups. Try one clear case and one ambiguous case before adopting that structure. The shared PRISM source retains legacy FemPrompt schema identifiers, default terms and fixed spreadsheet columns for other modes. Use the portable JSON path tested here. A new review must validate its own decision rules.
+
+## Several windows
+
+All windows of a project at the same address share one browser storage. Every save first reads what another window has stored since and keeps it. Open windows take over a change as soon as it is stored. The saved decision and the draft of an article count as one entry. When two windows have changed the same article independently, the storage keeps the version that was stored first. The other window shows both versions with the passages that differ, and the reviewer chooses. Until then the second version exists only in its window, and the browser asks before that window closes. The key of an added code is its place in the codebook, so codes stored by another window come first.
 
 ## Local exchange with Zotero and Grounded Vault
 

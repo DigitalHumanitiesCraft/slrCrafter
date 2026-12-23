@@ -119,6 +119,76 @@ def check_annotations(page, url):
     print("PASS overlapping marks, navigation, editing, search, persistence and comparison")
 
 
+def add_code(page, label):
+    page.click(".pt-new-code summary")
+    page.fill("#pt-code-form input", label)
+    page.click("#pt-code-form button")
+
+
+def stored(page):
+    return page.evaluate("""() => {
+        const read = part => JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => k.includes(part))));
+        const {reviewers, drafts} = read('prisma-state');
+        return {decisions: reviewers.demo, drafts, codes: read('/codes'), terms: read('search-terms')};
+    }""")
+
+
+def check_windows(browser, url):
+    """Two windows share the browser storage. Neither may put back an older state."""
+    demo = json.loads(DEMO.read_text(encoding="utf-8"))
+    one, two = (paper["id"] for paper in demo["papers"][:2])
+    groups = demo["schema"]["groups"]
+    a_code, b_code = groups["object"][0], groups["perspective"][0]
+    # The third window never hears of a change, like one the browser has suspended.
+    context = browser.new_context()
+    context.set_default_timeout(5000)
+    first, second, deaf = (context.new_page() for _ in range(3))
+    deaf.add_init_script("addEventListener('storage', e => e.stopImmediatePropagation(), true)")
+    first.goto(url + "?paper=" + one)
+    second.goto(url + "?paper=" + two)
+    deaf.goto(url + "?paper=" + two)
+    codes = ["Erster Code", "Zweiter Code"]
+    for page, code, term in ((first, codes[0], "alpha"), (deaf, codes[1], "beta")):
+        add_code(page, code)
+        page.fill("#pt-intext", term)
+        page.press("#pt-intext", "Enter")
+        pin(page, a_code)
+        pin(page, b_code)
+        page.click("#pt-record")
+    for page in (first, second):
+        page.locator('.pt-nav [data-status="erfasst"]', has_text="2").wait_for()
+    first.reload()
+    state = stored(first)
+    assert set(state["decisions"]) == {one, two}
+    assert [c["label"] for c in state["codes"]] == codes
+    assert set(state["terms"]["history"]) >= {"alpha", "beta"}
+    assert codes[1] in first.inner_text("#pt-assess-col")
+    # Both windows change the same paper. The person decides, and nothing is replaced before.
+    for keep, offset in (("mine", 0), ("other", 20)):
+        first.goto(url + "?paper=" + one)
+        deaf.goto(url + "?paper=" + one)
+        for page, start in ((first, offset), (deaf, offset + 10)):
+            select(page, 1, start, start + 8)
+            page.click(f'#pt-pinmenu [data-cat="{a_code}"]')
+        here = deaf.evaluate("window.__PRISMA_TEST__.drafts()")["demo:" + one]
+        there = first.evaluate("window.__PRISMA_TEST__.drafts()")["demo:" + one]
+        assert here["evidence"] != there["evidence"]
+        shown = deaf.inner_text(".pt-conflict")
+        text = deaf.locator("#pt-doc p").nth(1).inner_text()
+        for start in (offset, offset + 10):
+            assert "„" + text[start:start + 8].strip() + "“" in shown
+        assert stored(deaf)["drafts"]["demo:" + one]["evidence"] == there["evidence"]
+        deaf.click(f'[data-window="{keep}"]')
+        chosen = here if keep == "mine" else there
+        assert deaf.locator(".pt-conflict").count() == 0
+        assert stored(deaf)["drafts"]["demo:" + one]["evidence"] == chosen["evidence"]
+        first.wait_for_function("""([key, expected]) =>
+            JSON.stringify(window.__PRISMA_TEST__.drafts()[key].evidence) === expected""",
+            arg=["demo:" + one, json.dumps(chosen["evidence"], ensure_ascii=False, separators=(",", ":"))])
+    context.close()
+    print("PASS two windows keep each other's codings, codes and terms, and a conflict is decided")
+
+
 def check(page, folder):
     demo = json.loads(DEMO.read_text(encoding="utf-8"))
     target = folder / "demo.html"
@@ -193,5 +263,6 @@ if __name__ == "__main__":
         target = Path(scratch) / "demo.html"
         build(DEMO, target)
         check_annotations(tab, target.as_uri() + "?paper=hall")
+        check_windows(browser, target.as_uri())
         assert not failures, failures
         browser.close()

@@ -8,7 +8,7 @@ method:
   url: https://dhcraft.org/Promptotyping/
 status: active
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-23
 language: en
 ---
 
@@ -19,6 +19,13 @@ language: en
 Which review task should a new project support first? Record an example and a counterexample before changing the editor.
 
 ## Entries
+
+### 2026-12-23 Codings from a second window
+
+- Trigger: an evaluation saved one article in each of two windows. After a reload only the second one was there.
+- Found: every save wrote the complete state of its window over the shared browser storage. Added codes had the same fault, and because their key is their place in the list, a passage coded in one window could appear under the code of the other. Search terms were read again before each write and were not affected.
+- Changed: `saveLocal` in `editor/prisma.js` and `addCode` in `editor/portable.js` take over what another window has stored before they write. [[specification#Several windows]] describes the behaviour.
+- Evidence: the new case in `tests/editor.py` fails on the earlier editor and passes on this one.
 
 ### 2026-12-21 Local reference and evidence exchange
 
