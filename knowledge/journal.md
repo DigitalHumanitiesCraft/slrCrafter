@@ -20,6 +20,13 @@ Which review task should a new project support first? Record an example and a co
 
 ## Entries
 
+### 2026-12-23 Deselected and unmarked codes in the exchange
+
+- Trigger: an evaluation deselected a code after marking a passage and exported the decision to Grounded Vault.
+- Found: the bridge reported every attached passage as coded. An affirmed code without a passage was left out without notice, and a line break inside a paragraph made a correct quotation fail.
+- Changed: each observation now has the level of its code, and codes without a passage stand in a list of their own. [[specification#Local exchange with Zotero and Grounded Vault]] explains the fields.
+- Evidence: the new assertions in `tests/bridge.mjs` fail on the earlier bridge and pass on this one.
+
 ### 2026-12-23 Codings from a second window
 
 - Trigger: an evaluation saved one article in each of two windows. After a reload only the second one was there.

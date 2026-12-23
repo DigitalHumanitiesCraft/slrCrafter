@@ -56,7 +56,8 @@ function verify(paper, ev) {
         a.start < 0 || a.end <= a.start) throw Error('Invalid evidence identity or anchor');
     // Plain PRISM paragraphs are adjacent DOM nodes. Their separators do not
     // count towards the UTF-16 offsets. Never join separate paragraphs in a quote.
-    const blocks = paper.text.split(/\r?\n\r?\n/);
+    // The editor shows a line break inside a paragraph as a space.
+    const blocks = paper.text.replace(/^\s*\n|\r?\n\s*$/g,'').split(/\r?\n\s*\n/).map(b => b.split(/\r?\n/).join(' '));
     const layer = blocks.join('');
     const quote = a.end - a.start === ev.term?.length ? ev.term : ev.snippet;
     let offset = a.start;
@@ -80,13 +81,20 @@ export function exportBundle(config, references, selections, saved, out) {
         review.schema !== 'femprompt-prisma-reviewer/0.4' || !valid(review.reviewer))
         throw Error('Expected a portable human review of this project');
     const date = new Date().toISOString().slice(0,10);
-    const files = new Map(), cited = new Map(), observations = [];
+    const files = new Map(), cited = new Map(), observations = [], unmarked = [];
+    const labelOf = code => {
+        const category = codebook.categories.find(c => c.key === code);
+        const original = config.schema.categories.find(c => c.key === code);
+        if (!valid(category?.label) || (original ? original.label !== category.label : !/^user_\d+$/.test(code)))
+            throw Error('Unresolved code');
+        return category.label;
+    };
     for (const [id, record] of Object.entries(review.decisions)) {
         const i = project.papers.findIndex(p => p.id === id);
         const paper = project.papers[i];
         if (!paper || paper.version_id !== record.version_id || record.work_id !== paper.work_id ||
             record.actor !== review.actor || record.reviewer !== review.reviewer ||
-            record.text_source !== 'raw') throw Error('Unmatched review or version');
+            record.text_source !== 'raw' || !record.categories) throw Error('Unmatched review or version');
         const {library,item,attachment,reference,version,text} = selections[i];
         const ref = refs.get(String(reference));
         const digest = hash(text);
@@ -94,25 +102,28 @@ export function exportBundle(config, references, selections, saved, out) {
         const checked = version + ' (selected text SHA-256 ' + digest + ')';
         const statements = [];
         for (const [code,pins] of Object.entries(record.evidence)) {
-            const category = codebook.categories.find(c => c.key === code);
-            const original = config.schema.categories.find(c => c.key === code);
-            if (!valid(category?.label) || (original ? original.label !== category.label : !/^user_\d+$/.test(code)))
-                throw Error('Unresolved code');
+            const name = labelOf(code), level = record.categories[code] || 0;
             for (const pin of pins) {
                 if (pin.actor !== review.actor || pin.reviewer !== review.reviewer)
                     throw Error('Evidence actor mismatch');
                 const quote = verify(paper,pin);
                 const statement = 's' + (statements.length + 1);
-                const label = category.label.replace(/[^\p{L}\p{N} -]/gu,' ').trim();
+                const label = name.replace(/[^\p{L}\p{N} -]/gu,' ').trim();
                 if (!label) throw Error('A readable code label is required');
                 const {start,end} = pin.anchor;
-                statements.push(`- The reviewer coded this passage under “${label}”. ^${statement}\n  > "${quote}" (${slug}, UTF-16 ${start}–${end})`);
+                const judgement = level === 2 ? `coded this passage under “${label}”` : level === 1 ?
+                    `coded this passage under “${label}” as partly met` : `attached this passage to “${label}” without affirming the code`;
+                statements.push(`- The reviewer ${judgement}. ^${statement}\n  > "${quote}" (${slug}, UTF-16 ${start}–${end})`);
                 observations.push({library,item,attachment,reference:ref.id,version,digest,
                     work_id:paper.work_id,version_id:paper.version_id,layer:'plain-paragraphs-utf16',
-                    anchor:pin.anchor,quote,code,label:category.label,actor:pin.actor,reviewer:pin.reviewer,
+                    anchor:pin.anchor,quote,code,label:name,level,actor:pin.actor,reviewer:pin.reviewer,
                     decision:record.decision,status:'grounded',distillate:slug,statement});
             }
         }
+        // An affirmed code without a passage is no negative judgement. List it separately.
+        for (const [code,level] of Object.entries(record.categories)) if (level && !record.evidence[code]?.length)
+            unmarked.push({library,item,attachment,reference:ref.id,version,digest,work_id:paper.work_id,version_id:paper.version_id,
+                code,label:labelOf(code),level,actor:record.actor,reviewer:record.reviewer,decision:record.decision});
         if (!statements.length) continue;
         cited.set(String(reference),ref);
         files.set(slug, `---
@@ -146,7 +157,7 @@ ${statements.join('\n\n')}
     mkdirSync(folder,{recursive:true});
     writeFileSync(join(out,'references','review.json'),json([...cited.values()]));
     for (const [slug,body] of files) writeFileSync(join(folder,slug + '.md'),body);
-    writeFileSync(join(out,'observations.json'),json({schema:'slrcrafter-observations/1',project:project.id,observations}));
+    writeFileSync(join(out,'observations.json'),json({schema:'slrcrafter-observations/1',project:project.id,observations,unmarked}));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

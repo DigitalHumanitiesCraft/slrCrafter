@@ -22,7 +22,9 @@ const actor = {actor:'human',reviewer:'demo',work_id,version_id};
 const pin = {...actor,paper_id:id,source_layer:'paper',snippet:'Library card',
     anchor:{start:9,end:21,prefix:'Catalogue',suffix:''}};
 const [first,second] = config.schema.categories.map(c => c.key);
-const record = {...actor,text_source:'raw',decision:'Unclear',evidence:{[first]:[pin],[second]:[pin]}};
+const third = config.schema.categories[2].key;
+const record = {...actor,text_source:'raw',decision:'Unclear',categories:{[first]:2,[third]:2},
+    evidence:{[first]:[pin],[second]:[pin]}};
 const saved = {project:project.id,codebook:config.schema,review:{schema:'femprompt-prisma-reviewer/0.4',
     actor:'human',reviewer:'demo',decisions:{[id]:record}}};
 const dir = mkdtempSync(join(tmpdir(),'slr-bridge-'));
@@ -41,11 +43,25 @@ run();
 const folder = join(out,'20_distillates/publications');
 assert.equal(readdirSync(folder).length,1);
 const target = join(folder,readdirSync(folder)[0]);
-assert.match(readFileSync(target,'utf8'), /\^s2\n  > "Library card"/);
-const observations = JSON.parse(readFileSync(join(out,'observations.json'))).observations;
+const note = readFileSync(target,'utf8');
+const [chosen,deselected] = config.schema.categories.map(c => c.label);
+assert(note.includes(`coded this passage under “${chosen}”. ^s1`));
+// The second code was deselected but keeps its passage. Never report it as coded.
+assert(note.includes(`attached this passage to “${deselected}” without affirming the code. ^s2\n  > "Library card"`));
+const {observations,unmarked} = JSON.parse(readFileSync(join(out,'observations.json')));
+assert.deepEqual(observations.map(o => o.level),[2,0]);
+// An affirmed code without a passage must differ from a code that was never chosen.
+assert.deepEqual(unmarked.map(o => [o.code,o.level]),[[third,2]]);
 assert.deepEqual(observations.map(o => o.statement),['s1','s2']);
 assert.deepEqual(observations[0].anchor,pin.anchor);
 writeFileSync(target,'Reviewed');
 assert.throws(() => run(), /EEXIST/);
 assert.equal(readFileSync(target,'utf8'),'Reviewed');
+// The editor displays a line break inside a paragraph as a space.
+const wrapped = {...source,text:'\r\nCatalogue\r\n \r\nLibrary\r\ncard\r\n'};
+const [page] = create([ref],[wrapped]).papers;
+const bound = {work_id:page.work_id,version_id:page.version_id};
+const again = structuredClone(saved);
+again.review.decisions = {[page.id]:{...record,...bound,evidence:{[first]:[{...pin,...bound,paper_id:page.id}]}}};
+exportBundle(config,ref,[wrapped],again,join(dir,'wrapped'));
 console.log('PASS CSL import, version checks, grounded quotes and overwrite protection');

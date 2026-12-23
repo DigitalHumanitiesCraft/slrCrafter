@@ -14,7 +14,7 @@ language: en
 
 # Acceptance checks
 
-`npm test` also checks CSL import, version changes, quote and actor mismatches, grouping under one reference and protection of an existing note. For an end-to-end check, record two codes on a passage in the imported project. Export to a fresh folder and run the Grounded Vault validator there. Inspect both statements against the selected text.
+`npm test` also checks CSL import, version changes, quote and actor mismatches, deselected and unmarked codes, grouping under one reference and protection of an existing note. For an end-to-end check, record two codes on a passage in the imported project. Export to a fresh folder and run the Grounded Vault validator there. Inspect both statements against the selected text.
 
 Run npm test for reproducibility, input validation and script escaping. Run npm run test:browser with Python, Playwright and Chromium installed. The browser test builds temporary files, changes the codebook at the same address, checks storage isolation, selects overlapping passages and compares an export. It also checks that a repeated quote without a unique anchor remains unresolved. It opens several windows, one of them cut off from the storage events, and checks that decisions, codes and search terms of each window survive and that a conflict on one article waits for a choice.
 
