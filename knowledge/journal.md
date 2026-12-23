@@ -20,6 +20,12 @@ Which review task should a new project support first? Record an example and a co
 
 ## Entries
 
+### 2026-12-23 Documentation checked against the code
+
+- Found: [[testing]] described `npm test` in two places. The other statements on commands, files and behaviour agree with the code.
+- Changed: one description of `npm test`.
+- Evidence: `npm test` passes.
+
 ### 2026-12-23 Checks along the whole export
 
 - Trigger: an audit planted faults in the editor and the bridge that no test noticed.
