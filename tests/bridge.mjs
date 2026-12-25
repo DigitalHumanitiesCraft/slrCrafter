@@ -25,7 +25,7 @@ const [first,second] = config.schema.categories.map(c => c.key);
 const third = config.schema.categories[2].key;
 const record = {...actor,text_source:'raw',decision:'Unclear',categories:{[first]:2,[third]:2},
     evidence:{[first]:[pin],[second]:[pin]}};
-const saved = {project:project.id,codebook:config.schema,review:{schema:'femprompt-prisma-reviewer/0.4',
+const saved = {project:project.id,codebook:config.schema,review:{schema:'slrcrafter-reviewer/0.4',
     actor:'human',reviewer:'demo',decisions:{[id]:record}}};
 const dir = mkdtempSync(join(tmpdir(),'slr-bridge-'));
 const out = join(dir,'bundle');
@@ -73,4 +73,9 @@ both.review.decisions[quiet.id] = {...record,work_id:quiet.work_id,version_id:qu
 exportBundle(config,[ref,silent],[source,other],both,join(dir,'silent'));
 const references = JSON.parse(readFileSync(join(dir,'silent/references/review.json')));
 assert.deepEqual(references.map(r => r.id).sort(),[1,2]);
+// A decision on an earlier text stays in the browser. It is named and does not stop the rest.
+const later = {...saved,name:'Anna Muster',review:{...saved.review,decisions:{...saved.review.decisions,p_earlier:record}}};
+assert.deepEqual(exportBundle(config,ref,[source],later,join(dir,'later')),['p_earlier']);
+const kept = JSON.parse(readFileSync(join(dir,'later/observations.json')));
+assert.deepEqual([kept.name,kept.superseded,kept.observations.length],['Anna Muster',['p_earlier'],2]);
 console.log('PASS CSL import, version checks, grounded quotes and overwrite protection');

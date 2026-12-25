@@ -8,7 +8,7 @@ method:
   url: https://dhcraft.org/Promptotyping/
 status: complete
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-25
 language: en
 version: "0.1"
 related: [project, specification, data, testing, journal]

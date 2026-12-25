@@ -8,7 +8,7 @@ method:
   url: https://dhcraft.org/Promptotyping/
 status: active
 created: 2026-12-21
-updated: 2026-12-23
+updated: 2026-12-25
 language: en
 ---
 
@@ -19,6 +19,13 @@ language: en
 Which review task should a new project support first? Record an example and a counterexample before changing the editor.
 
 ## Entries
+
+### 2026-12-25 Current editor
+
+- Changed: the editor and its scripts hold no topic, and a project can have any number of groups. An export carries the name of the reviewer, and the own work can be continued from it. Assessments of others stand in one table beside the own answers. Project texts are shown unchanged, and the build names the rule a file breaks. [[specification]] and [[data]] describe the behaviour.
+- Note: a passage marked before in a text with Markdown signs may have to be marked again.
+- Changed: the tests run on `tests/example.json`. The library texts stay the example for reading.
+- Evidence: `npm test` and `tests/editor.py` pass.
 
 ### 2026-12-23 Documentation checked against the code
 

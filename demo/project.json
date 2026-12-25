@@ -6,7 +6,7 @@
     "Rahmenbedingungen"
   ],
   "schema": {
-    "schema": "femprompt-category-schema/1.0",
+    "schema": "slrcrafter-category-schema/1.0",
     "version": "1.0.0",
     "decision_options": [
       "Include",
@@ -69,7 +69,7 @@
       "doi": "",
       "work_id": "fiction_0",
       "version_id": "fiction_0_v1",
-      "version_type": "version_of_record",
+      "version_type": "Beispieltext",
       "licence": "https://creativecommons.org/licenses/by/4.0/",
       "text": "Im Lesesaal suchten die Gäste zunächst nach einem bestimmten Zeitschriftenheft und lasen anschließend den Beitrag vor Ort.\n\nFür die Suche nutzten die Gäste einen öffentlichen Katalog. Erst für die Lektüre benötigten sie einen Ausweis."
     },
@@ -82,7 +82,7 @@
       "doi": "",
       "work_id": "fiction_1",
       "version_id": "fiction_1_v1",
-      "version_type": "version_of_record",
+      "version_type": "Beispieltext",
       "licence": "https://creativecommons.org/licenses/by/4.0/",
       "text": "Zu Hause las eine Gruppe digitalisierte Briefe. Der Zugriff auf die Scans war ohne Anmeldung möglich.\n\nDie Suche nach einem Ortsnamen führte zu mehreren Briefen."
     }

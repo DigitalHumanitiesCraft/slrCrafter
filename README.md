@@ -16,7 +16,7 @@ npm run demo -- "$env:TEMP/slrcrafter-example.html"
 Start-Process "$env:TEMP/slrcrafter-example.html"
 ```
 
-Open “Zeitschriften im Lesesaal”. Highlight the sentence about needing a library card and choose “Zugang”. Reload the page, locate your passage and open “Vergleichen” to inspect the prepared example. Export your work as JSON before clearing browser storage.
+Open “Zeitschriften im Lesesaal”. Highlight the sentence about needing a library card and choose “Zugang”. Reload the page, locate your passage and choose “Jetzt zeigen” and then “Textstellen vergleichen” to inspect the prepared example. “Exportieren” asks for your name and saves your work as a file. “Datei laden” continues from it, also in another browser, or shows the export of another person for comparison. Export before clearing browser storage.
 
 ## Adapt the template
 
@@ -24,7 +24,9 @@ Create a private working copy for research. Give your AI agent the [project know
 
 > Ask which review decision we need to make. Show how our codebook handles one clear passage and one ambiguous passage. Keep coding separate from screening unless our protocol connects them. Build a local example and check that I can retrieve both passages after exporting the review.
 
-Copy [the input](demo/project.json) outside the repository. Replace the project id, texts, codes, terms and comparison assignments. Build with `node scripts/build.mjs input.json output.html` using your own paths. The HTML contains the supplied material. Keep it private along with reviewer files.
+Copy [the input](demo/project.json) outside the repository. Replace the project id, texts, categories, terms and comparison assignments. The [table of fields](knowledge/data.md#project-file) lists what a project file needs. Build with `node scripts/build.mjs input.json output.html` using your own paths. The HTML contains the supplied material. Keep it private along with reviewer files.
+
+The footer of the page names Digital Humanities Craft and links to its imprint. Put your own details into `editor/shell.html` before you publish a page.
 
 [Review design](knowledge/project.md) covers systematic reviews, corpus analysis and evidence synthesis. The [local file workflow](knowledge/specification.md#local-exchange-with-zotero-and-grounded-vault) imports Zotero CSL JSON and prepares publication notes for Grounded Vault. See the [browser checks](knowledge/testing.md).
 
@@ -43,4 +45,4 @@ Explore the other templates in the family.
 
 ## Licensing
 
-Code is covered by the [MIT licence](LICENSE). Documentation and fictional excerpts are available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Keep the original notice and credit the slrCrafter project. Check rights separately for material you add.
+Code is covered by the [MIT licence](LICENSE), except for the logo of Digital Humanities Craft (`editor/dhcraft-mark.png`), which other projects may not use without permission. Replace the file, or remove it together with its uses in `scripts/build.mjs` and `editor/shell.html`. Documentation and fictional excerpts are available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Keep the original notice and credit the slrCrafter project. Check rights separately for material you add.

@@ -7,7 +7,7 @@
     const extra = [];
     function append(label, group) {
         if (typeof label !== 'string' || !label.trim() || label.length > 55 ||
-            !['object', 'perspective'].includes(group) ||
+            !Object.hasOwn(schema.groups, group) ||
             schema.categories.some(c => c.label.toLowerCase() === label.toLowerCase())) return false;
         const key = 'user_' + (extra.length + 1);
         schema.categories.push({key, label, definition: label, color: '#236e70'});
@@ -25,7 +25,7 @@
         const added = stored.slice(extra.length);
         if (extra.some((c,i) => stored[i] && (stored[i].label !== c.label || stored[i].group !== c.group)) ||
             !added.every(({label,group}) => append(label,group))) {
-            error.textContent = 'Ein anderes Fenster hat andere Codes gespeichert. Bitte Testdaten exportieren und die Seite neu laden.';
+            error.textContent = 'Ein anderes Fenster hat andere Kategorien gespeichert. Bitte Bewertungen exportieren und die Seite neu laden.';
             return -1;
         }
         if (stored.length < extra.length) {
@@ -37,12 +37,12 @@
     const error = document.getElementById('notice');
     let cached;
     try { cached = localStorage.getItem(storage); }
-    catch { error.textContent = 'Browserspeicher gesperrt. Bitte Testdaten exportieren.'; }
+    catch { error.textContent = 'Browserspeicher gesperrt. Bitte Bewertungen exportieren.'; }
     if (cached) {
         try {
             for (const {label,group} of JSON.parse(cached)) if (!append(label,group)) throw Error();
         } catch {
-            error.textContent = 'Das lokale Codebuch ist beschädigt. Bitte die Demo in einem anderen Browserprofil öffnen.';
+            error.textContent = 'Das lokale Codebuch ist beschädigt. Bitte die Seite in einem anderen Browserprofil öffnen.';
             return;
         }
     }
@@ -64,17 +64,17 @@
         addCode(label, group) {
             const taken = syncCodes();
             const known = schema.categories.find(c => c.label.toLowerCase() === label.toLowerCase());
-            if (known && !schema.groups[group].includes(known.key)) return 'Diesen Code gibt es schon in der anderen Gruppe.';
+            if (known && !schema.groups[group].includes(known.key)) return 'Diese Kategorie gibt es schon in einer anderen Gruppe.';
             // the same code may just have come from the other window
             if (known && taken > 0) return '';
-            if (known || !label) return 'Bitte einen neuen, eindeutigen Code eingeben.';
+            if (known || !label) return 'Bitte eine neue, eindeutige Bezeichnung eingeben.';
             if (taken < 0 && error.textContent) return error.textContent;
             try {
                 if (taken < 0) throw Error();
                 localStorage.setItem(storage, JSON.stringify([...extra, {label, group}]));
             } catch {
-                return 'Der Browserspeicher ist voll oder gesperrt, der Code wurde nicht angelegt. ' +
-                    'Bitte Testdaten exportieren, Speicher freigeben oder für diese Seite erlauben und erneut versuchen.';
+                return 'Der Browserspeicher ist voll oder gesperrt, die Kategorie wurde nicht angelegt. ' +
+                    'Bitte Bewertungen exportieren, Speicher freigeben oder für diese Seite erlauben und erneut versuchen.';
             }
             append(label, group);
             return '';

@@ -16,8 +16,12 @@
 'use strict';
 
 let EC = window.EC;
+// What a host application adds: names of its formats, search terms, extra columns of its
+// export. The editor itself knows no topic. knowledge/specification.md lists the fields.
+const HOST = window.__REVIEW_HOST__ || {};
+const FORMAT = HOST.format || 'slrcrafter';
 let project = null;
-let groupLabels = ['Gegenstand', 'Perspektive'];
+let groupLabels = HOST.groupLabels || [];
 let initialized = false;
 let acceptanceMode = null;
 let trialMode = false;
@@ -31,8 +35,7 @@ function fsSupported() { return fsOverride === null ? FS_NATIVE : fsOverride; }
 
 // Populated once from docs/data/category_schema.json. The arrays and maps retain
 // their identity so the production UI and the exposed test surface share one schema.
-const TECH_CATS = [];
-const SOCIAL_CATS = [];
+const CAT_GROUPS = []; // { key, cats } in the order of the schema
 const ALL_CATS = [];
 const CAT_LABELS = {};
 const CAT_DEFS = {};
@@ -47,13 +50,13 @@ function applyCategorySchema() {
         (EC && EC.getCategorySchema ? EC.getCategorySchema() : null);
     const categories = schema && Array.isArray(schema.categories) ? schema.categories : [];
     const groups = schema && schema.groups ? schema.groups : {};
-    if (!categories.length || !Array.isArray(groups.object) || !Array.isArray(groups.perspective) ||
+    const groupKeys = Object.keys(groups);
+    if (!categories.length || !groupKeys.length || !groupKeys.every(function(key) { return Array.isArray(groups[key]); }) ||
             !Array.isArray(schema.exclusion_reasons)) {
         throw new Error('Kategorieschema nicht geladen (docs/data/category_schema.json).');
     }
-    TECH_CATS.splice(0, TECH_CATS.length, ...groups.object);
-    SOCIAL_CATS.splice(0, SOCIAL_CATS.length, ...groups.perspective);
-    ALL_CATS.splice(0, ALL_CATS.length, ...TECH_CATS, ...SOCIAL_CATS);
+    CAT_GROUPS.splice(0, CAT_GROUPS.length, ...groupKeys.map(function(key) { return { key: key, cats: groups[key] }; }));
+    ALL_CATS.splice(0, ALL_CATS.length, ...groupKeys.flatMap(function(key) { return groups[key]; }));
     EXCLUSION_REASONS.splice(0, EXCLUSION_REASONS.length, ...schema.exclusion_reasons);
     FORMAL_REASONS.splice(0, FORMAL_REASONS.length, ...(schema.formal_exclusion_reasons || []));
     [CAT_LABELS, CAT_DEFS, CAT_NEGATIVE, CAT_COLOR, EXCLUSION_LABELS].forEach(function(map) {
@@ -67,6 +70,7 @@ function applyCategorySchema() {
     });
     const labels = schema.exclusion_reason_labels || {};
     schema.exclusion_reasons.forEach(function(code) { EXCLUSION_LABELS[code] = labels[code] || code.replace(/_/g, ' '); });
+    rematchPeers();
 }
 
 function reasonLabel(code) { return EXCLUSION_LABELS[code] || String(code || '').replace(/_/g, ' '); }
@@ -79,35 +83,32 @@ const EXPERT_EXCLUSION_REASON = 'Consolidated_expert_exclusion';
 // exercises pure functions without starting the full application.
 if (window.__CATEGORY_SCHEMA__) applyCategorySchema();
 
-// Disclosure defaults of the round-one LLM assessment, read by disclosureMarkdown.
-const MODEL_DEFAULT = {
-    name: 'Claude Haiku 4.5', id: 'claude-haiku-4-5', date: '2026-03-15',
-    prompt: 'v2.1', temperature: '0.0', maxTokens: '1024', threshold: '0.5',
-    stage: 'Screening', conflicts: 'none'
-};
-
-const LS_KEY = 'femprompt-prisma-state/0.2';
+const LS_KEY = FORMAT + '-state/0.2';
 // 0.4 is the isolated capture shape of agent trial runs and historical files. A file
 // whose records all carry the embedded provenance and lifecycle contract is written as
 // 0.5, which is what new human records from PRISM satisfy (ADR-042).
-const REVIEWER_SCHEMA = 'femprompt-prisma-reviewer/0.4';
-const GOVERNED_SCHEMA = 'femprompt-prisma-reviewer/0.5';
+const REVIEWER_SCHEMA = FORMAT + '-reviewer/0.4';
+const GOVERNED_SCHEMA = FORMAT + '-reviewer/0.5';
+function isReviewerSchema(schema, last) {
+    const version = String(schema || '').split(FORMAT + '-reviewer/0.');
+    return version.length === 2 && !version[0] && /^[1-5]$/.test(version[1]) && Number(version[1]) <= last;
+}
 // Additive envelope extension (ADR-040). The reviewer schema is untouched, so an
 // existing 0.5 record stays valid and an older reader ignores the extra block.
-const VERIFICATION_SCHEMA = 'femprompt-prisma-verification/0.1';
+const VERIFICATION_SCHEMA = FORMAT + '-verification/0.1';
 const SEED = 'seed'; // built-in reviewer = the existing expert assessment (paper.human)
 const REVIEWER_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{1,11}$/;
 // The split of open papers between reviewers lives beside the reviewer files as
 // docs/data/screening/assignment.json; it is read, never written by PRISM.
 const ASSIGNMENT_KEY = 'assignment';
-const ASSIGNMENT_SCHEMA = 'femprompt-prisma-assignment/1.0';
+const ASSIGNMENT_SCHEMA = FORMAT + '-assignment/1.0';
 // Keys that name built-in tracks or files. 'seed' collides with the expert reference,
 // 'acceptance' with the read-only review fixture and 'assignment' with the split.
 const RESERVED_KEYS = [SEED, 'acceptance', ASSIGNMENT_KEY];
 // Productive agent tracks served with the working application. Read mode loads them
 // over HTTP so the corpus list can show agent records without a connected folder; a
 // connected folder supersedes them. They are never written by PRISM.
-const SERVED_AGENT_TRACKS = ['ar2'];
+const SERVED_AGENT_TRACKS = HOST.agentTracks || [];
 const LIFECYCLE_LABELS = {
     identified: 'identifiziert',
     curated: 'kuratiert',
@@ -179,7 +180,7 @@ function paperIdentityRequired(paper) {
 function applyLifecycleContract() {
     const contract = window.__LIFECYCLE_CONTRACT__ ||
         (EC && EC.getLifecycleContract ? EC.getLifecycleContract() : null);
-    if (!contract || contract.record_schema !== 'femprompt-prisma-reviewer/0.5' ||
+    if (!contract || contract.record_schema !== GOVERNED_SCHEMA ||
             !Array.isArray(contract.states) || !Array.isArray(contract.transitions) ||
             !Array.isArray(contract.verification_results)) {
         throw new Error('Lifecycle-Vertrag nicht geladen (docs/data/screening_lifecycle_contract.json).');
@@ -332,7 +333,7 @@ function announceEditing() {
     if (trialMode || typeof window.BroadcastChannel !== 'function') return;
     try {
         if (!editChannel) {
-            editChannel = new window.BroadcastChannel('femprompt-prisma-editing');
+            editChannel = new window.BroadcastChannel(FORMAT + '-editing');
             editChannel.onmessage = function(event) {
                 const data = event && event.data;
                 if (!data || !canEdit()) return;
@@ -351,6 +352,8 @@ function announceEditing() {
 }
 
 // Persistence: localStorage cache + File System Access (repo files)
+
+function exportName() { return project ? 'Bewertungen' : 'Testdaten'; }
 
 // The browser snapshot holds the reviewer's own work: human tracks, own verification
 // events and changed drafts. Loaded agent tracks stay out, they live in their files.
@@ -424,7 +427,8 @@ function holdsWork(entry) {
 }
 
 function conflictLabels() {
-    return Object.keys(localConflicts).map(function(key) { return paperLabel(key.slice(key.indexOf(':') + 1)); }).join(', ');
+    const labels = Object.keys(localConflicts).map(function(key) { return paperLabel(key.slice(key.indexOf(':') + 1)); });
+    return labels.slice(0, 2).join(', ') + (labels.length > 2 ? ' und ' + (labels.length - 2) + ' weitere' : '');
 }
 
 function conflictMessage() { return 'Nicht gespeichert ist ' + conflictLabels() + '. Bitte zuerst eine Fassung wählen.'; }
@@ -474,7 +478,7 @@ function mergeLocal() {
             if (sameLocal(theirs[key], mine[key])) delete localConflicts[key];
             else if (older && holdsWork(mine[key]) && !holdsWork(theirs[key])) result.restored.push(key);
             else if (waiting || unread && holdsWork(mine[key]) || !sameLocal(mine[key], before[key])) {
-                localConflicts[key] = { theirs: theirs[key] || {}, before: waiting ? waiting.before : unread ? null : before[key] || {} };
+                localConflicts[key] = { theirs: theirs[key] || {}, before: waiting ? waiting.before : unread ? null : before[key] || {}, file: !!waiting && waiting.file };
                 result.found = true;
             } else adopt(key, theirs[key]);
         });
@@ -525,13 +529,12 @@ function keepInput(redraw) {
     const inBanner = !!(active && active.closest && active.closest('.pt-conflict'));
     const range = active && typeof active.selectionStart === 'number' &&
         [active.selectionStart, active.selectionEnd, active.selectionDirection, active.scrollTop];
-    const typed = Array.from(document.querySelectorAll('#pt-code-form [name], #pt-reviewer-key')).map(function(field) {
+    const typed = Array.from(document.querySelectorAll('.pt-code-form [name], #pt-reviewer-key')).map(function(field) {
         return [focusKey(field), field.value];
     });
-    const adding = document.querySelector('.pt-new-code[open]');
+    const adding = Array.from(document.querySelectorAll('.pt-new-code[open] .pt-code-form')).map(function(form) { return form.dataset.group; });
     redraw();
-    const details = document.querySelector('.pt-new-code');
-    if (adding && details) details.open = true;
+    document.querySelectorAll('.pt-code-form').forEach(function(form) { if (adding.indexOf(form.dataset.group) !== -1) form.parentElement.open = true; });
     typed.forEach(function(entry) {
         const field = document.querySelector(entry[0]);
         if (field && field.value !== entry[1]) field.value = entry[1];
@@ -554,8 +557,9 @@ function focusAfterChoice() {
 // Reads what other windows stored, writes this window's state where asked and shows the outcome.
 function syncLocal(write) {
     const waiting = Object.keys(localConflicts).length, failed = localProblem, shown = JSON.stringify(unsaved);
+    const fromFile = Object.values(localConflicts).some(function(c) { return c.file; });
     const result = mergeLocal();
-    localProblem = result ? '' : 'Nicht gespeichert. Bitte Testdaten exportieren.';
+    localProblem = result ? '' : 'Nicht gespeichert. Bitte ' + exportName() + ' exportieren.';
     // After the storage was cleared only this window still holds its work. It is not put back
     // unasked, because a person may have wanted that.
     const cleared = result && !write && (result.fresh || !lastLocalText && !failed || failed === STORAGE_CLEARED);
@@ -570,7 +574,7 @@ function syncLocal(write) {
             writeBack = false;
         } catch (e) {
             console.warn('[PRISMA] local save failed:', e.message);
-            localProblem = 'Nicht gespeichert. Der Browserspeicher ist voll oder gesperrt.' + (trialMode ? ' Bitte Testdaten exportieren.' : '');
+            localProblem = 'Nicht gespeichert. Der Browserspeicher ist voll oder gesperrt.' + (trialMode ? ' Bitte ' + exportName() + ' exportieren.' : '');
         }
     }
     trackUnsaved(!localProblem && !cleared);
@@ -580,14 +584,14 @@ function syncLocal(write) {
     if (localProblem) { if (saveStatus.message !== localProblem) setSaveStatus('error', localProblem); }
     else if (restored.length) setSaveStatus('error', 'Ein Fenster mit einer früheren Fassung des Editors hat Bewertungen entfernt. Sie sind wieder gespeichert. Bitte das andere Fenster schließen.');
     else if ((found || failed) && held) setSaveStatus('error', conflictMessage());
-    else if (waiting && !held) setSaveStatus('saved', adopted.length ? 'Fassung des anderen Fensters übernommen.' : 'Deine Fassung ist gespeichert.');
+    else if (waiting && !held) setSaveStatus('saved', adopted.length ? (fromFile ? 'Fassung im Browser behalten.' : 'Fassung des anderen Fensters übernommen.') : 'Deine Fassung ist gespeichert.');
     else if (failed && saveStatus.message === failed) setSaveStatus('saved', 'Wieder im Browser gespeichert.');
     const open = papers.find(function(p) { return p.id === work.pid; });
     const replaced = adopted.indexOf(draftKey(work.pid)) !== -1;
     keepInput(function() {
         if (replaced) {
             // open dialogs refer to evidence of the replaced draft
-            document.querySelectorAll('dialog.pt-annotations').forEach(function(el) { el.remove(); });
+            document.querySelectorAll('dialog.pt-annotations:not(.pt-file)').forEach(function(el) { el.remove(); });
             if (open) work = draftFor(open);
         }
         // whoever saves refreshes the assessment itself
@@ -679,7 +683,7 @@ function save(pid) {
     }
     if (trialMode) {
         setSaveStatus(localOk ? 'saved' : 'error', localOk
-            ? 'Testlauf im Browser gespeichert. Forschungsdaten bleiben unverändert.'
+            ? (project ? 'Gespeichert.' : 'Testlauf im Browser gespeichert. Forschungsdaten bleiben unverändert.')
             : localProblem);
         renderData(document.getElementById('pt-data-inline'));
         return Promise.resolve(localOk);
@@ -803,7 +807,7 @@ function reviewerPayload(key) {
         payload.decisions[paperId] = record;
     });
     const ids = Object.keys(payload.decisions);
-    if (/^femprompt-prisma-reviewer\/0\.[1234]$/.test(payload.schema || ''))
+    if (isReviewerSchema(payload.schema, 4))
         payload.schema = ids.length && ids.every(function(id) { return isGovernedRecord(payload.decisions[id]); })
             ? GOVERNED_SCHEMA : REVIEWER_SCHEMA;
     const verifications = verificationRecords[key];
@@ -993,7 +997,7 @@ function importReviewerPayload(obj, target, overwrite) {
 // --- IndexedDB: persist the directory handle so reconnect is one click ---
 function idb() {
     return new Promise(function(res, rej) {
-        let r = indexedDB.open('femprompt-prisma', 1);
+        let r = indexedDB.open(FORMAT, 1);
         r.onupgradeneeded = function() { r.result.createObjectStore('handles'); };
         r.onsuccess = function() { res(r.result); };
         r.onerror = function() { rej(r.error); };
@@ -1370,6 +1374,264 @@ function loadPeerTracks() {
     })).then(function() { return peerTracks; });
 }
 
+// A portable project has no server. Its other assessments come from the project file or from an
+// export the person opens. They are read-only, stay in memory and never enter the own work.
+// Codes are matched by their label, since each browser numbers its added codes itself. A code
+// that is missing here keeps its label and gets a key of its own.
+// A category the other person never had is no answer of theirs, so it is kept apart from a no.
+function addPeerReview(label, decisions, codes) {
+    const keys = {}, own = [], source = [label, decisions, codes];
+    codes.forEach(function(code) {
+        const known = ALL_CATS.find(function(c) { return CAT_LABELS[c].toLowerCase() === code.label.toLowerCase(); });
+        keys[code.key] = known || 'other_' + code.key;
+        if (!known) own.push({ key: keys[code.key], label: code.label, color: code.color });
+    });
+    const renamed = function(map) {
+        return Object.fromEntries(Object.entries(map || {}).filter(function(entry) { return Object.hasOwn(keys, entry[0]); })
+            .map(function(entry) { return [keys[entry[0]], entry[1]]; }));
+    };
+    const records = {};
+    papers.forEach(function(p) {
+        const r = Object.hasOwn(decisions, p.id) && decisions[p.id];
+        if (!validLocalRecord(r) || r.version_id !== p.version_id || r.work_id !== p.work_id) return;
+        records[p.id] = Object.assign({}, r, { categories: renamed(r.categories), evidence: renamed(r.evidence) });
+    });
+    const count = Object.keys(records).length;
+    if (!count) return 0;
+    const same = Object.keys(peerTracks).find(function(key) { return peerTracks[key].label.toLowerCase() === label.toLowerCase(); });
+    peerTracks[same || 'review' + (Object.keys(peerTracks).length + 1)] = { label: label, records: records, codes: own, known: Object.values(keys), source: source };
+    return count;
+}
+
+// A category added here later can be one that a loaded file already uses.
+function rematchPeers() {
+    if (project) Object.values(peerTracks).forEach(function(peer) { addPeerReview.apply(null, peer.source); });
+}
+
+// The level a judgement gives a category, or null when its author did not have that category.
+function judgedLevel(record, c, peer) {
+    return peer && peer.known && peer.known.indexOf(c) === -1 ? null : catLevel((record.categories || {})[c]);
+}
+
+function levelsDiffer(levels) {
+    const given = levels.filter(function(l) { return l !== null; });
+    return given.some(function(l) { return l !== given[0]; });
+}
+
+function peerCodeLabel(key, c) {
+    const code = CAT_LABELS[c] ? null : (peerTracks[key].codes || []).find(function(x) { return x.key === c; });
+    return code ? code.label : CAT_LABELS[c] || c;
+}
+
+// The file can come from another person, so its shape is checked before anything is shown.
+function soundExport(data) {
+    const review = data && data.review, codes = data && data.codebook && data.codebook.categories;
+    const object = function(x) { return !!x && typeof x === 'object' && !Array.isArray(x); };
+    if (!object(review) || data.project !== project.id || !object(review.decisions) || review.actor === 'agent' ||
+            !Array.isArray(codes) || codes.length > 500 || codes.some(function(c) {
+                return !object(c) || !/^[a-zA-Z0-9_-]+$/.test(c.key) || typeof c.label !== 'string' || !/^#[a-f0-9]{6}$/i.test(c.color);
+            })) return false;
+    const drafted = data.drafts === undefined ? {} : data.drafts;
+    if (!object(drafted)) return false;
+    const text = function(x) { return x === undefined || x === null || typeof x === 'string'; };
+    const flag = function(x) { return x === undefined || x === null || typeof x === 'boolean'; };
+    return Object.values(review.decisions).concat(Object.values(drafted)).every(function(r) {
+        return object(r) && flag(r.override) && [r.reason, r.override_reason, r.overrideReason, r.ts].every(text) &&
+            object(r.evidence_basis || {}) && object(r.expertBasis || {}) && object(r.categories || r.cats) && object(r.evidence || {}) && Object.values(r.evidence || {}).every(function(pins) {
+            return Array.isArray(pins) && pins.length <= 1000 && pins.every(function(ev) {
+                return object(ev) && isPaperEvidence(ev) && typeof ev.snippet === 'string' && ev.snippet.length <= 1000 && text(ev.term) && text(ev.ts);
+            });
+        });
+    });
+}
+
+function personName(value) { return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 60) : ''; }
+
+// The name a person gives themself on the standalone page. It labels the file and the column
+// others see. Nobody checks it, so it decides nothing without a question.
+function ownName(value) {
+    const key = storageKey('name');
+    try {
+        if (value) localStorage.setItem(key, value);
+        return personName(localStorage.getItem(key));
+    } catch (e) { return value || ''; }
+}
+
+// Added categories are matched by label within their group, since each browser numbers them
+// itself. Returns the keys used here, or the problem that keeps the file from being loaded.
+function ownCodeKeys(codebook) {
+    const groups = codebook.groups && typeof codebook.groups === 'object' ? codebook.groups : {};
+    const keys = {}, missing = [];
+    const misfit = codebook.categories.find(function(code) {
+        const group = Object.keys(groups).find(function(key) { return Array.isArray(groups[key]) && groups[key].indexOf(code.key) !== -1; });
+        const here = CAT_GROUPS.find(function(g) { return g.key === group; });
+        if (!here) return true;
+        const same = function(c) { return CAT_LABELS[c].toLowerCase() === code.label.toLowerCase(); };
+        const known = here.cats.find(same);
+        if (known) { keys[code.key] = known; return false; }
+        const twice = missing.some(function(m) { return m.label.toLowerCase() === code.label.toLowerCase(); });
+        missing.push({ key: code.key, label: code.label, group: group });
+        return !/^user_\d+$/.test(code.key) || twice || ALL_CATS.some(same) || code.label.trim() !== code.label || !code.label || code.label.length > 55;
+    });
+    if (misfit) return { problem: 'Die Kategorie „' + misfit.label.slice(0, 55) + '“ aus der Datei passt nicht zu den Kategorien hier' +
+        (ALL_CATS.some(function(c) { return CAT_LABELS[c].toLowerCase() === misfit.label.toLowerCase(); }) ? ', weil es sie schon in einer anderen Gruppe gibt' : '') + '. Nichts wurde geladen.' };
+    for (const code of missing) {
+        const problem = EC.addCode(code.label, code.group);
+        applyCategorySchema();
+        if (problem) return { problem: problem };
+        keys[code.key] = ALL_CATS.find(function(c) { return CAT_LABELS[c] === code.label; });
+    }
+    return { keys: keys };
+}
+
+// The same judgement made twice differs in its times only.
+function sameJudgement(a, b) {
+    const plain = function(entry) { return JSON.stringify(entry || {}, function(name, value) {
+        if (['ts', 'modified_at', 'dirty', 'reviewer'].indexOf(name) !== -1 || value === null || value === false) return undefined;
+        return value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(function(x, y) { return x[0] < y[0] ? -1 : 1; })) : value;
+    }); };
+    return plain(a) === plain(b);
+}
+
+// Continues the own work from an export. An article assessed only in the file is taken over, one
+// assessed only here stays, and where both differ the reviewer chooses as between two windows.
+// The browser keeps its version until then. Returns a message and whether anything was loaded.
+function restoreOwnExport(data) {
+    if (Object.keys(localConflicts).length) return { ok: false, message: conflictMessage() };
+    if (!saveLocal()) return { ok: false, message: localProblem };
+    const { keys, problem } = ownCodeKeys(data.codebook);
+    if (problem) return { ok: false, message: problem };
+    const renamed = function(map) {
+        return Object.fromEntries(Object.entries(map || {}).filter(function(entry) { return Object.hasOwn(keys, entry[0]); })
+            .map(function(entry) { return [keys[entry[0]], entry[1]]; }));
+    };
+    const versions = new Map((Array.isArray(data.sources) ? data.sources : []).map(function(s) { return [s && s.id, s && s.version_id]; }));
+    const track = {}, open = {};
+    // work on an earlier text can also stand under an article that is gone here
+    const ids = Object.keys(data.review.decisions).concat(Object.keys(data.drafts || {}).map(function(key) { return key.slice(key.indexOf(':') + 1); }));
+    let outdated = new Set(ids.filter(function(id) { return !papers.some(function(p) { return p.id === id; }); })).size;
+    papers.forEach(function(p) {
+        const record = Object.hasOwn(data.review.decisions, p.id) && data.review.decisions[p.id];
+        const draft = (data.drafts || {})[data.review.reviewer + ':' + p.id];
+        if (record && record.version_id === p.version_id && record.work_id === p.work_id)
+            track[p.id] = Object.assign({}, record, { reviewer: state.reviewer, categories: renamed(record.categories), evidence: renamed(record.evidence) }, record.evidence_basis ? { evidence_basis: renamed(record.evidence_basis) } : {});
+        if (record && !track[p.id] || draft && versions.get(p.id) !== p.version_id) outdated++;
+        if (draft && draft.cats && versions.get(p.id) === p.version_id)
+            open[draftKey(p.id)] = Object.assign({}, draft, { pid: p.id, cats: renamed(draft.cats), evidence: renamed(draft.evidence) }, draft.expertBasis ? { expertBasis: renamed(draft.expertBasis) } : {});
+    });
+    const left = outdated ? ' Nicht geladen: ' + outdated + (outdated === 1 ? ' Artikel, dessen Text hier ein anderer ist.' : ' Artikel, deren Text hier ein anderer ist.') : '';
+    const parsed = function(snapshot) { return localEntries(parseLocal(JSON.stringify(snapshot))); };
+    const theirs = parsed({ reviewers: { [state.reviewer]: track }, drafts: open }), mine = parsed(serializeAll());
+    let count = 0, equal = 0;
+    Object.keys(theirs).forEach(function(key) {
+        if (!holdsWork(theirs[key])) return;
+        if (sameJudgement(theirs[key], mine[key])) { equal++; return; }
+        if (holdsWork(mine[key])) localConflicts[key] = { theirs: mine[key], before: null, file: true };
+        else count++;
+        putLocalEntry({ reviewers: state.reviewers, drafts: drafts }, key, theirs[key]);
+    });
+    const waiting = Object.keys(localConflicts).length;
+    if (!count && !waiting) return { ok: equal > 0, message: (equal ? 'Alles aus der Datei ist hier schon vorhanden.'
+        : 'Die Datei enthält keine Bewertung zu diesen Textfassungen.') + left };
+    const paper = papers.find(function(p) { return p.id === work.pid; });
+    if (paper) work = draftFor(paper);
+    const stored = saveLocal();
+    return { ok: stored && !waiting, message: !stored ? localProblem :
+        (count ? count + (count === 1 ? ' Bewertung' : ' Bewertungen') + ' als eigene Arbeit geladen. ' : '') + (waiting ? conflictMessage() : '') + left };
+}
+
+function exportDialog() {
+    const dialog = annotationDialog('Bewertungen exportieren'), form = document.createElement('form');
+    dialog.classList.add('pt-file');
+    form.className = 'pt-name-form';
+    form.innerHTML = '<label for="pt-own-name">Dein Name</label><input id="pt-own-name" maxlength="60" required autocomplete="name" aria-describedby="pt-own-name-use">' +
+        '<p id="pt-own-name-use">Er steht im Dateinamen und bei anderen über deiner Bewertung. Mit der Datei kannst du auch auf einem anderen Rechner weiterarbeiten.</p><button class="pt-save-btn">Exportieren</button>';
+    const input = form.elements[0];
+    input.value = ownName();
+    input.autofocus = true;
+    input.oninput = function() { input.setCustomValidity(''); };
+    form.onsubmit = function(e) {
+        e.preventDefault();
+        const name = personName(input.value), file = name.replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+        if (!file) { input.setCustomValidity('Bitte einen Namen eingeben.'); input.reportValidity(); return; }
+        ownName(name);
+        const fileName = project.id + '-' + file + '.json';
+        download(fileName, JSON.stringify({
+            project: project.id, name: name, codebook: EC.getCategorySchema(), review: JSON.parse(reviewerFileText(state.reviewer)),
+            sources: papers.map(({id, title, authors, year, doi, version_id, licence}) =>
+                ({id, title, authors, year, doi, version_id, licence})),
+            drafts: serializeAll().drafts
+        }, null, 2), 'application/json');
+        dialog.close();
+        const waiting = Object.keys(localConflicts).length;
+        setSaveStatus(waiting ? 'error' : 'saved', 'Als ' + fileName + ' exportiert.' + (waiting ? ' ' + conflictMessage() : ''));
+    };
+    dialog.append(form);
+    dialog.showModal();
+}
+
+// A name can be written in two ways and nobody checks it, so the person says whose file it is.
+function openExport(data, fileName) {
+    if (!soundExport(data)) {
+        setSaveStatus('error', 'In ' + fileName + ' ist keine Bewertung zu diesem Projekt und diesen Textfassungen.');
+        return;
+    }
+    const name = personName(data.name), own = ownName();
+    const compare = function() {
+        const label = (name || fileName.replace(/\.json$/i, '')).toLowerCase();
+        const again = Object.values(peerTracks).some(function(peer) { return peer.label.toLowerCase() === label; });
+        const count = addPeerReview(name || fileName.replace(/\.json$/i, ''), data.review.decisions, data.codebook.categories);
+        if (count) { refreshAssess(); refreshCorpusList(); refreshAnnotations(); }
+        setSaveStatus(count ? 'saved' : 'error', count ? count + (count === 1 ? ' Bewertung' : ' Bewertungen') + (name ? ' von ' + name : ' aus ' + fileName) + ' zum Vergleich geladen.' + (again ? ' Die frühere Datei mit diesem Namen ist ersetzt.' : '')
+            : 'In ' + fileName + (Object.keys(data.drafts || {}).length ? ' sind nur Entwürfe. Verglichen werden gespeicherte Bewertungen.' : ' ist keine Bewertung zu diesem Projekt und diesen Textfassungen.'));
+    };
+    const dialog = annotationDialog(name ? 'Datei von ' + name : fileName), text = document.createElement('p');
+    dialog.classList.add('pt-file');
+    text.textContent = (name && own && name.toLowerCase() !== own.toLowerCase() ? 'Du arbeitest hier als „' + own + '“. ' : '') + 'Ist das deine eigene Arbeit? Dann kannst du hier weiterarbeiten. Wo sie von der Arbeit in diesem Browser abweicht, wirst du gefragt. Die Arbeit einer anderen Person wird nur zum Vergleich angezeigt.';
+    dialog.append(text);
+    annotationButton(dialog, 'Ja, weiterarbeiten', function() {
+        dialog.close();
+        const result = restoreOwnExport(data);
+        if (name && !own && (result.ok || Object.keys(localConflicts).length)) ownName(name);
+        setSaveStatus(result.ok ? 'saved' : 'error', result.message.trim());
+        keepInput(function() { renderData(); renderScreening(); });
+        const next = document.querySelector('[data-window]') || document.querySelector('.pt-peer-load');
+        if (next) next.focus();
+    });
+    annotationButton(dialog, 'Nein, nur vergleichen', function() { dialog.close(); compare(); });
+    dialog.showModal();
+}
+
+function loadProjectReviews() {
+    peerTracks = {};
+    (project.reviews || []).forEach(function(review) {
+        const decisions = {};
+        papers.forEach(function(p) {
+            const r = review.decisions[p.id];
+            if (!r) return;
+            const evidence = {};
+            Object.keys(r.evidence || {}).forEach(function(c) {
+                evidence[c] = r.evidence[c].map(function(quote) { return { snippet: quote, term: quote.slice(0, 80), source_layer: 'paper' }; });
+            });
+            decisions[p.id] = Object.assign({}, r, { evidence: evidence, work_id: p.work_id, version_id: p.version_id });
+        });
+        addPeerReview(review.label, decisions, EC.getCategorySchema().categories.filter(function(c) { return !/^user_\d+$/.test(c.key); }));
+    });
+}
+
+// An earlier editor kept the work of a project under other format names. It is copied once,
+// so nobody loses a review by opening the newer page.
+function adoptEarlierStorage() {
+    try {
+        [LS_KEY, SEARCH_TERMS_KEY].forEach(function(name) {
+            const key = storageKey(name), suffix = name.slice(FORMAT.length);
+            if (localStorage.getItem(key)) return;
+            const old = Object.keys(localStorage).find(function(k) { return k.startsWith(storageKey('')) && k.endsWith(suffix); });
+            if (old) localStorage.setItem(key, localStorage.getItem(old));
+        });
+    } catch (e) { console.warn('[PRISMA] earlier storage not read:', e.message); }
+}
+
 // Expert verification lives in the expert's own file. The agent record shown is the
 // projection of that file onto the untouched agent track, rebuilt at load time rather
 // than written back into the agent's file.
@@ -1599,16 +1861,26 @@ function normalizeSearchText(value) {
         .toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
+// The searchable form of a paper is kept, since a large project would stall at every letter.
+const searchForms = new WeakMap();
+function searchForm(p, entry) {
+    const known = searchForms.get(p);
+    if (known && known.source === entry.x) return known;
+    const form = {
+        source: entry.x,
+        title: normalizeSearchText(p.title || entry.t),
+        author: normalizeSearchText([p.authors, p.author_year, entry.ay].filter(Boolean).join(' ')),
+        doi: normalizeSearchText(p.doi), id: normalizeSearchText(p.id), body: normalizeSearchText(entry.x)
+    };
+    searchForms.set(p, form);
+    return form;
+}
+
 function corpusSearchResults(query) {
     const q = normalizeSearchText(query);
     if (!q || !corpusIndex) return [];
     return papers.map(function(p, index) {
-        const entry = corpusIndex[p.id] || {};
-        const title = normalizeSearchText(p.title || entry.t);
-        const author = normalizeSearchText([p.authors, p.author_year, entry.ay].filter(Boolean).join(' '));
-        const doi = normalizeSearchText(p.doi);
-        const id = normalizeSearchText(p.id);
-        const body = normalizeSearchText(entry.x);
+        const { title, author, doi, id, body } = searchForm(p, corpusIndex[p.id] || {});
         let rank = 99, kind = '', count = 0;
         if (title === q) { rank = 0; kind = 'Exakter Titel'; count = 1; }
         else if (title.indexOf(q) !== -1) { rank = 1; kind = 'Titel'; count = countOcc(title, q); }
@@ -1645,8 +1917,7 @@ function anField(name) { for (let i = 0; i < anFields.length; i++) if (anFields[
 function anVocab(name) { const f = anField(name); return (f && f.values) || []; }
 function anCodedFields() { return anFields.filter(function(f) { return !f.free_text; }); }
 
-// The AN_ fields the coder fills, in capture order (AN_Prompting_Role first,
-// coding-concept sec. 3): that is already the order of the frozen block.
+// The AN_ fields the coder fills, in the order of the loaded vocabulary.
 function anFieldNames() { return anFields.map(function(f) { return f.name; }); }
 
 // Read the analysis sub-object off a decision record, tolerating a legacy record
@@ -1745,7 +2016,7 @@ function analysisRequirements(dec) {
     else if (raw.fields.AN_Coding_Basis !== expected) missing.push('AN_Coding_Basis = ' + expected);
     anFields.forEach(function(fd) {
         if (fd.free_text || fd.name === 'AN_Coding_Basis') return;
-        const binding = !fd.optional || (fd.name === 'AN_Harm_Types' && expected === 'Fulltext');
+        const binding = !fd.optional || (FULLTEXT_FIELDS.indexOf(fd.name) !== -1 && expected === 'Fulltext');
         if (!binding) return;
         const v = f[fd.name];
         const filled = fd.multi ? Array.isArray(v) && v.length > 0 : !!v;
@@ -1770,12 +2041,13 @@ function analysisNotes(analysis) {
     return lines.join('\n');
 }
 
-// AN_Harm_Types is optional outside full-text coding and required for Fulltext.
-function harmTypesHint(analysis) {
+// Fields that the host requires only where the full text was coded.
+const FULLTEXT_FIELDS = HOST.fulltextFields || [];
+function fulltextHint(name, analysis) {
     const f = (analysis && analysis.fields) || {}, u = (analysis && analysis.undecidable) || {};
     if (f.AN_Coding_Basis !== 'Fulltext') return '';
-    if (u.AN_Harm_Types) return '';
-    if ((f.AN_Harm_Types || []).length) return '';
+    if (u[name]) return '';
+    if ((f[name] || []).length) return '';
     return 'Bei Volltext-Basis erforderlich.';
 }
 
@@ -1851,7 +2123,9 @@ function decodeConverterEntities(text) {
 
 // Docling writes glyphs of the publishers' symbol fonts without a Unicode mapping as
 // "/C" plus the glyph number, set off by spaces. The table holds only the numbers met
-// in the reading layer. Unknown glyph numbers remain visible for review.
+// in converted articles: /C15 opens list items, /C19 is an acute accent before its letter,
+// /C0 a minus, /C2 a multiplication sign and /C211 a copyright sign. An unknown number stays
+// visible rather than guessed.
 const CONVERTER_GLYPHS = { 0: '−', 2: '×', 15: '•', 211: '©' };
 function decodeConverterGlyphs(text) {
     return String(text || '')
@@ -2100,12 +2374,32 @@ function inlineMd(s) {
 // ("/uniFB01eld" is "field", not U+FB01E). Ligatures resolve to their letters so that
 // search and pins see ordinary text.
 function replaceGlyphNames(value) {
-    return String(value || '').replace(/\/uni([0-9A-Fa-f]{4})/g, function(match, hex) {
+    const text = String(value || '')
+        .replace(/(\p{L})\/uniFB0([0-4]) (?=\p{Ll})/gu, function(match, before, n) { return before + ['ff', 'fi', 'fl', 'ffi', 'ffl'][n]; });
+    return joinLigatures(text.replace(/\/uni([0-9A-Fa-f]{4})/g, function(match, hex) {
         const cp = parseInt(hex, 16);
         if (cp >= 0xD800 && cp <= 0xDFFF) return match;
         const ch = String.fromCodePoint(cp);
         return cp >= 0xFB00 && cp <= 0xFB06 ? ch.normalize('NFKC') : ch;
-    });
+    }));
+}
+
+// The converter also sets a ligature off by spaces ("Arti fi cial", "the fi eld", "sta ff to").
+// It always belongs to the word on one side. The lists decide whether the other side is a word
+// of its own; they were read off the texts of this corpus. Only the display changes, the stored
+// text keeps its spaces, so a quotation from it is repaired the same way before it is located.
+const LIGATURE_START = /^(?:fi(?:eld|rst|nd|nal|nan|ve|ll|ts?$|tt|fth|ft|gur|le|lm|lter|sh|x|ction|ne|re|rm|ght|ber|ng)|fl(?:ow|at|ag|aw|ex|oat|oor|our|uen|uid|y|ood|ash))/;
+const LIGATURE_STEM = /(?:^|-)(?:un|pre|re|dis|mis|in|over|non|self)?(?:de|re|con|pro|bene|ful|pre|suf|af|out|mis|ef|dif|super|trans|sacri|speci|brie|debrie|staf)$/i;
+const LIGATURE_END = /(?:^|-)(?:o|di|sta|sti|stu|cli|bu|pu|cu|cuto|sheri|tari|playo)$/i;
+const LIGATURE_SUFFIX = /^(?:e[drn]|er|ing|ic|s$|ect|icul|us|ract|le|ie|set|line|ort)/;
+function joinLigatures(text) {
+    return text.replace(/(^|[\s(\[„“"'‘’-])((?:[\p{L}\d]+-)*\p{L}*)( ?)(?<![\p{L}\d])(ffi|ffl|ff|fi|fl)( ?)(?![\p{Lu}\d])(\p{Ll}*)/gu, function(match, open, left, gap, lig, space, right) {
+        if (left && !gap) return match;
+        const word = lig + right;
+        const own = gap && LIGATURE_START.test(word) && !LIGATURE_STEM.test(left) && !(lig === 'fl' && /(?:^|-)in$|^work$/i.test(left));
+        const apart = space && right && lig === 'ff' && LIGATURE_END.test(left) && !LIGATURE_SUFFIX.test(right);
+        return open + left + (own ? gap : '') + lig + (apart || !right ? space : '') + right;
+    }).replace(/(\p{L}ff) (?=[,.;:)?!])/gu, '$1');
 }
 
 function isTableSeparator(line) {
@@ -2170,7 +2464,7 @@ function glossaryPairs(lines, start) {
 
 // Converted headings often keep the all-caps setting of the PDF ("ABSTRACT", "1 INTRODUCTION").
 // They are set in sentence case. Short words other than function words keep their
-// capitals, so "CCS CONCEPTS" reads "CCS concepts" and "AI LITERACY" keeps its "AI". A
+// capitals, so "CCS CONCEPTS" reads "CCS concepts". A
 // letter-spaced heading ("A R T I C L E I N F O") has no recoverable word boundaries and
 // stays as written.
 const HEADING_KEEP_LOWER = /^(a|an|the|of|in|on|at|to|for|and|or|by|as|is|its|vs|und|der|die|das|den|dem|des|im|zu|zur|zum|von|mit|für|auf|aus|bei|ein)$/i;
@@ -2323,7 +2617,7 @@ window.initializePrisma = function() {
     project = EC && EC.portableProject;
     if (project) groupLabels = project.groups;
     applyCategorySchema();
-    if (project) selectedTermCat = ALL_CATS[0];
+    selectedTermCat = ALL_CATS[0];
     if (!project) applyLifecycleContract();
     applyWorkVersionContract();
     initialized = true;
@@ -2353,6 +2647,7 @@ window.initializePrisma = function() {
     const requestedActor = query.get('actor') || (trialMode ? 'agent' : 'human');
     runActor = !project && requestedActor === 'agent' ? 'agent' : 'human';
     readFilterQuery(query);
+    if (project) adoptEarlierStorage();
     loadLocal();
     const requestedReviewer = project ? 'demo' : normalizedReviewerKey(query.get('reviewer'));
     const requestedPaper = query.get('paper');
@@ -2375,6 +2670,7 @@ window.initializePrisma = function() {
             corpusIndex[paper.id] = { x: paper.text };
         }
         editMode = true;
+        loadProjectReviews();
         return openWorkspace();
     }
     const requestedReview = query.get('review');
@@ -2486,6 +2782,7 @@ function bindWorkspaceBar(container) {
 }
 
 let activeTipAnchor = null;
+let tipUsedAt = null; // where a control was last used; outlives a redraw of the workspace
 
 function restoreTipTitle(anchor) {
     if (!anchor) return;
@@ -2513,7 +2810,7 @@ function bindWorkspaceTooltips(container) {
         if (!tip) {
             tip = document.createElement('div');
             tip.id = 'pt-tooltip';
-            tip.className = 'rich-tooltip pt-tooltip';
+            tip.className = 'pt-tooltip';
             tip.setAttribute('role', 'tooltip');
             tip.hidden = true;
             document.body.appendChild(tip);
@@ -2545,18 +2842,9 @@ function bindWorkspaceTooltips(container) {
         const box = tip.getBoundingClientRect();
         if (!rect.width && !rect.height) { tip.hidden = true; return; }
         let left, top;
-        if (anchor.closest('.pt-cat-filter')) {
-            left = rect.right + 10;
-            top = rect.top + rect.height / 2 - box.height / 2;
-            if (left + box.width > window.innerWidth - 8) {
-                left = Math.max(8, rect.left + rect.width / 2 - box.width / 2);
-                top = rect.bottom + 8;
-            }
-        } else {
-            left = rect.left + rect.width / 2 - box.width / 2;
-            top = rect.bottom + 8;
-            if (top + box.height > window.innerHeight - 8) top = Math.max(8, rect.top - box.height - 8);
-        }
+        left = rect.left + rect.width / 2 - box.width / 2;
+        top = rect.bottom + 8;
+        if (top + box.height > window.innerHeight - 8) top = Math.max(8, rect.top - box.height - 8);
         if (left < 8) left = 8;
         if (left + box.width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - box.width - 8);
         if (top < 8) top = 8;
@@ -2564,10 +2852,14 @@ function bindWorkspaceTooltips(container) {
         tip.style.top = Math.round(top) + 'px';
     }
 
+    // Whoever used a control knows it. The control is drawn anew and gets focus and pointer again,
+    // so its tip waits until the pointer or the focus moves on, or it would cover the row below.
+    const use = function(e) { tipUsedAt = { x: e.clientX, y: e.clientY }; hideWorkspaceTooltip(); };
     container.addEventListener('mouseover', function(e) {
+        if (tipUsedAt && Math.abs(tipUsedAt.x - e.clientX) < 2 && Math.abs(tipUsedAt.y - e.clientY) < 2) return;
+        tipUsedAt = null;
         const anchor = e.target && e.target.closest ? e.target.closest(SELECTOR) : null;
-        if (!anchor) return;
-        showFor(anchor);
+        if (anchor) showFor(anchor);
     });
     container.addEventListener('mouseout', function(e) {
         if (!activeTipAnchor) return;
@@ -2577,12 +2869,19 @@ function bindWorkspaceTooltips(container) {
     });
     container.addEventListener('focusin', function(e) {
         const anchor = e.target && e.target.closest ? e.target.closest(SELECTOR) : null;
-        if (anchor) showFor(anchor);
+        if (anchor && !tipUsedAt) showFor(anchor);
     });
     container.addEventListener('focusout', hideWorkspaceTooltip);
-    container.addEventListener('pointerdown', hideWorkspaceTooltip);
+    container.addEventListener('pointerdown', use);
+    container.addEventListener('click', use, true);
+    // an opened help lies over the workspace, so it closes with the next step elsewhere
+    const closeHelp = function(except) {
+        document.querySelectorAll('.pt-help--float[open]').forEach(function(help) { if (!help.contains(except)) help.open = false; });
+    };
+    document.addEventListener('pointerdown', function(e) { closeHelp(e.target); });
     document.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape') hideWorkspaceTooltip();
+        if (e.key === 'Tab' || e.key.indexOf('Arrow') === 0) tipUsedAt = null;
+        if (e.key === 'Escape') { hideWorkspaceTooltip(); closeHelp(null); }
     });
 }
 
@@ -2604,11 +2903,11 @@ function surfaceEl() { return document.getElementById('pt-surface'); }
 // restores the same view. Other parameters (trial, actor, reviewer, review) stay.
 function readFilterQuery(query) {
     const status = query.get('status');
-    state.statusFilter = status === 'offen' || status === 'erfasst' ? status : 'alle';
+    state.statusFilter = ['offen', 'erfasst', 'uneinig'].indexOf(status) !== -1 ? status : 'alle';
     const cats = String(state.statusFilter === 'offen' ? '' : (query.get('cats') || '')).split(',').filter(function(c) { return ALL_CATS.indexOf(c) !== -1; });
     state.catFilter = cats.filter(function(c, i) { return cats.indexOf(c) === i; });
     // checked against the assignment file when the filter is applied, which loads later
-    state.assigneeFilter = state.statusFilter === 'erfasst' ? 'alle' : (normalizedReviewerKey(query.get('assignee')) || 'alle');
+    state.assigneeFilter = assessedOnly() ? 'alle' : (normalizedReviewerKey(query.get('assignee')) || 'alle');
 }
 
 function syncUrl() {
@@ -2673,15 +2972,12 @@ function dimLevel(keys, cats) {
 }
 function decCls(d) { return d === 'Include' ? 'include' : (d === 'Unclear' ? 'unclear' : 'exclude'); }
 
-// The three levels map to a three-way derived decision: both dimensions with a "ja" ->
-// Include; both at least "teilweise" but not both "ja" -> Unclear; any dimension entirely
+// The three levels map to a three-way derived decision: every group with a "ja" ->
+// Include; every group at least "teilweise" but not all "ja" -> Unclear; any group entirely
 // "nein" -> Exclude (ADR-024).
 function deriveDecision(cats) {
-    const tech = dimLevel(TECH_CATS, cats);
-    const soc = dimLevel(SOCIAL_CATS, cats);
-    if (Math.min(tech, soc) === 0) return 'Exclude';
-    if (tech === 2 && soc === 2) return 'Include';
-    return 'Unclear';
+    const least = Math.min.apply(null, CAT_GROUPS.map(function(group) { return dimLevel(group.cats, cats); }));
+    return ['Exclude', 'Unclear', 'Include'][least];
 }
 
 // The human decision is binding (RAISE P1/P2); the AND-rule only derives a default.
@@ -2747,9 +3043,10 @@ function isScreenable(p) {
 function firstEntryIndex() {
     const listed = visibleRows().find(function(row) { return !isDone(row.paper) && isScreenable(row.paper); });
     if (listed) return listed.index;
-    for (let i = 0; i < papers.length; i++) {
-        if (!isDone(papers[i]) && isScreenable(papers[i])) return i;
-    }
+    // With nothing open, the entry is the first paper of the list. A duplicate entry that the
+    // list leaves out has no record of its own and would open as an unassessed paper.
+    const first = visibleRows().find(function(row) { return isScreenable(row.paper); });
+    if (first) return first.index;
     for (let i = 0; i < papers.length; i++) { if (isScreenable(papers[i])) return i; }
     return 0;
 }
@@ -2839,14 +3136,42 @@ function isCaptured(p) {
 // reviewer, or a decision of the consolidated expert assessment (the earlier Excel
 // workflow), which the operator counts as done. The assignment splits the papers, so a
 // paper another reviewer already assessed is not open for a second pass (operator
-// decision of 6 November 2026). Papers with only an agent record or no assessment stay open.
+// decision of 6 November 2026). A portable project assigns nothing, so there only the own
+// work counts. Papers with only an agent record or no assessment stay open.
 function isDone(p) {
-    return isCaptured(p) || peerKeysFor(p).length > 0 || !!expertAssessment(p);
+    return isCaptured(p) || !project && peerKeysFor(p).length > 0 || !!expertAssessment(p);
+}
+
+// The saved human judgements on a paper, the own one first. Unsaved work is no judgement yet.
+function humanJudgements(p) {
+    return (isCaptured(p) ? [{ key: '', label: 'Du', record: ownRecord(p) }] : []).concat(peerKeysFor(p).map(function(key) {
+        return { key: key, label: peerTracks[key].label, record: peerTracks[key].records[p.id] };
+    }));
+}
+
+// The assessments of others could steer the own one. They wait until it is saved or the
+// reviewer asks for them, which holds until it is taken back or the page is reloaded.
+let othersRequested = false;
+function othersShown(p) { return othersRequested || !canEdit() || isCaptured(p); }
+function shownPeerKeys(p) { return othersShown(p) ? peerKeysFor(p) : []; }
+function machineComparison(p) { return project && project.comparison ? project.comparison[p.id] : null; }
+
+function isDisputed(p) {
+    const all = humanJudgements(p);
+    return all.some(function(j) { return divergent(j.record, all[0].record); });
+}
+
+// The same decision can rest on different categories, which the list names without calling it a dispute.
+function categoriesDiffer(p) {
+    const all = humanJudgements(p);
+    return all.some(function(j) {
+        return ALL_CATS.some(function(c) { return levelsDiffer([judgedLevel(j.record, c, peerTracks[j.key]), judgedLevel(all[0].record, c, peerTracks[all[0].key])]); });
+    });
 }
 
 function listState(p) {
     if (isCaptured(p)) return 'erfasst';
-    if (peerKeysFor(p).length) return 'peer';
+    if (!project && peerKeysFor(p).length) return 'peer';
     return paperSubject(p).kind === 'expert' ? 'expert' : 'none';
 }
 
@@ -2859,9 +3184,25 @@ const LIST_STATE_LABELS = {
 
 function statusLabel(st) { return LIST_STATE_LABELS[st] || 'offen'; }
 
-function currentCategories(p) {
-    const subject = paperSubject(p);
-    return subject.record ? (subject.record.categories || {}) : {};
+// What the list shows and filters for a paper: every category with its level and whether the
+// visible assessments differ on it. The categories of others wait as long as their columns do.
+function listCategories(p) {
+    const all = othersShown(p) ? humanJudgements(p) : [];
+    const subject = paperSubject(p).record;
+    if (!all.length && subject) all.push({ record: subject });
+    return ALL_CATS.map(function(c) {
+        const levels = all.map(function(j) { return judgedLevel(j.record, c, peerTracks[j.key]); });
+        return { key: c, level: Math.max.apply(null, levels.concat(0)), split: levelsDiffer(levels) };
+    }).filter(function(c) { return c.level > 0; });
+}
+
+function listCategoryText(c) { return CAT_LABELS[c.key] + (c.split ? ' (uneinig)' : c.level === 1 ? ' (teilweise)' : ''); }
+
+// A full dot is an undisputed yes, a ring a partial or disputed one. The title names them.
+function categoryDotsHtml(cats) {
+    return cats.length ? ' <span class="pt-nav-cats" aria-hidden="true" title="' + EC.escapeHtml(cats.map(listCategoryText).join(', ')) + '">' + cats.map(function(c) {
+        return '<span class="chip-dot' + (c.split || c.level === 1 ? ' is-ring' : '') + '" style="--chip-color:' + EC.escapeHtml(CAT_COLOR[c.key] || '') + '"></span>';
+    }).join('') + '</span>' : '';
 }
 
 // The status filter separates done (own work or an expert decision) from open papers,
@@ -2873,13 +3214,14 @@ function statusFilterAvailable() {
 function matchesCategoryFilter(p) {
     // an open document has no annotation, so category chips are not offered under Offen
     if (!state.catFilter.length || (statusFilterAvailable() && state.statusFilter === 'offen')) return true;
-    const cats = currentCategories(p);
-    return state.catFilter.every(function(c) { return catLevel(cats[c]) > 0; });
+    const cats = listCategories(p).map(function(c) { return c.key; });
+    return state.catFilter.every(function(c) { return cats.indexOf(c) !== -1; });
 }
 
 function matchesStatusFilter(p, status) {
     if (status === 'erfasst') return isDone(p);
     if (status === 'offen') return !isDone(p);
+    if (status === 'uneinig') return isDisputed(p);
     return true;
 }
 
@@ -2926,9 +3268,11 @@ function baseRows() {
 // The assignee filter exists where the status filter does and an assignment file
 // was loaded. A requested key the file does not declare falls back to all papers. The
 // assignment splits the open papers, so under Erfasst the control would only count
-// zeros; it is left out there and the filter does not apply.
+// zeros; it is left out there and the filter does not apply. The same holds for Uneinig.
+function assessedOnly() { return state.statusFilter === 'erfasst' || state.statusFilter === 'uneinig'; }
+
 function assigneeFilterAvailable() {
-    return statusFilterAvailable() && !!assignment && state.statusFilter !== 'erfasst';
+    return statusFilterAvailable() && !!assignment && !assessedOnly();
 }
 
 function activeAssignee() {
@@ -3062,8 +3406,9 @@ function dockHintText(p) {
 
 function filtersHtml() {
     let h = '<div class="pt-list-filters">';
+    const open = statusFilterAvailable() && state.statusFilter === 'offen';
     if (statusFilterAvailable()) {
-        // Each segment counts the base rows as narrowed by the other segment, so the
+        // Each count covers the base rows as narrowed by the select below it, so the
         // numbers of a combined selection add up.
         const base = baseRows();
         const assignee = activeAssignee();
@@ -3073,61 +3418,74 @@ function filtersHtml() {
             counts.alle++;
             if (isDone(row.paper)) counts.erfasst++; else counts.offen++;
         });
-        // PRISM lists records, while the Korpus can count Works; the unit stands before the counts.
-        h += '<div class="pt-seg-row"><div class="pt-status-seg" role="group" aria-label="Status, gezählt in Einträgen">' +
-            '<span class="pt-seg-unit">Einträge</span>';
+        h += '<div class="pt-seg-row"><div class="pt-status-seg" role="group" aria-label="Status, gezählt in Einträgen">';
         [
-            ['alle', 'Alle', 'Alle Einträge des Korpus anzeigen; ein Werk kann mehrere Einträge haben'],
+            ['alle', 'Alle', 'Alle Einträge des Korpus anzeigen'],
             ['offen', 'Offen', 'Noch zu bewertende Dokumente (Volltexte zuerst)'],
             ['erfasst', 'Erfasst', 'Bereits gespeicherte eigene Bewertungen und Expert:innen-Entscheidungen']
         ].forEach(function(item) {
             h += '<button type="button" class="pt-seg-btn" data-tip="' + item[2] + '" data-status="' + item[0] + '" aria-pressed="' + (state.statusFilter === item[0]) + '">' +
                 item[1] + ' <span class="pt-seg-count">' + counts[item[0]] + '</span></button>';
         });
-        h += '</div>';
-        if (assigneeFilterAvailable()) {
+        // Offered only where reviewers disagree.
+        const disputes = base.filter(function(row) { return isDisputed(row.paper); }).length;
+        if (disputes || state.statusFilter === 'uneinig') h += '<button type="button" class="pt-seg-btn" data-status="uneinig" ' +
+            'data-tip="Dokumente, zu denen gespeicherte Bewertungen verschieden entscheiden" aria-pressed="' + (state.statusFilter === 'uneinig') +
+            '">Uneinig <span class="pt-seg-count">' + disputes + '</span></button>';
+        // PRISM lists records, while other views can count publications.
+        h += '</div>' + '<details class="pt-help pt-help--float"><summary aria-label="Zur Liste" title="Zur Liste">i</summary>' +
+            '<p>' + (project ? '' : 'Gezählt werden Einträge. Eine Publikation, die mehrere Suchen gefunden haben, steht mehrfach in der Liste.<br><br>') +
+            'Jeder Punkt ist eine Kategorie des Artikels. Ein Ring bedeutet, dass sie nur teilweise zutrifft oder die Bewertungen dazu verschieden sind.<br><br>' +
+            'Uneinig zählt Artikel, zu denen die Entscheidungen verschieden sind.</p></details></div>';
+        // Only open papers are assigned, so the select stands in the queue and while one is left.
+        if (assigneeFilterAvailable() && (open || assignee !== 'alle')) {
             const statusRows = base.filter(function(row) { return matchesStatusFilter(row.paper, state.statusFilter); });
-            h += '<div class="pt-assignee-seg" role="group" aria-label="Zuteilung">';
-            h += '<button type="button" class="pt-seg-btn" data-tip="Alle zugeteilten Dokumente anzeigen" data-assignee="alle" aria-pressed="' + (assignee === 'alle') + '">Alle</button>';
-            assignment.reviewers.forEach(function(r) {
-                const n = statusRows.filter(function(row) { return assigneeOf(row.paper) === r.key; }).length;
-                h += '<button type="button" class="pt-seg-btn" data-tip="Arbeitsliste für ' + EC.escapeHtml(r.label) + '" data-assignee="' + EC.escapeHtml(r.key) + '" aria-pressed="' + (assignee === r.key) + '">' +
-                    EC.escapeHtml(r.label) + ' <span class="pt-seg-count">' + n + '</span></button>';
+            const pairs = assignment.reviewers.map(function(r) {
+                return [r.key, r.label, statusRows.filter(function(row) { return assigneeOf(row.paper) === r.key; }).length];
             });
-            h += '</div>';
+            if (assignee !== 'alle' || pairs.some(function(pair) { return pair[2]; })) {
+                h += filterSelectHtml('assignee', 'Zugeteilt an', 'Zugeteilt an alle', assignee === 'alle' ? '' : assignee,
+                    pairs.map(function(pair) { return [pair[0], pair[1] + ' (' + pair[2] + ')']; }));
+            }
         }
-        h += '</div>';
     }
-    if (statusFilterAvailable() && state.statusFilter === 'offen') return h + '</div>';
-    // Gegenstand and Perspektive each wrap on their own, set apart by a gap
-    h += '<div class="pt-cat-filter" role="group" aria-label="Nach Kategorien der aktuellen Annotation filtern">';
-    [[groupLabels[0], TECH_CATS], [groupLabels[1], SOCIAL_CATS]].forEach(function(group) {
-        h += '<div class="pt-cat-filter-group" role="group" aria-label="' + EC.escapeHtml(group[0]) + '">';
-        group[1].forEach(function(c) {
-            h += categoryChipHtml(c, state.catFilter.indexOf(c) !== -1 ? 2 : 0, { compact: true, filter: true });
-        });
-        h += '</div>';
-    });
-    h += '</div></div>';
-    return h;
+    if (open) return h + '</div>';
+    const pairs = ALL_CATS.map(function(c) { return [c, CAT_LABELS[c] || c]; });
+    // A link may ask for several categories at once; the select then names them together.
+    const chosen = state.catFilter.join(',');
+    if (state.catFilter.length > 1) pairs.push([chosen, state.catFilter.map(function(c) { return CAT_LABELS[c] || c; }).join(' und ')]);
+    return h + filterSelectHtml('category', 'Kategorie', 'Alle Kategorien', chosen, pairs) + '</div>';
+}
+
+function filterSelectHtml(name, label, all, value, pairs) {
+    return '<select class="pt-filter-select" data-filter="' + name + '" aria-label="' + label + '"><option value="">' + all + '</option>' + pairs.map(function(pair) {
+        return '<option value="' + EC.escapeHtml(pair[0]) + '"' + (pair[0] === value ? ' selected' : '') + '>' + EC.escapeHtml(pair[1]) + '</option>';
+    }).join('') + '</select>';
 }
 
 function corpusHtml() {
     let h = '<aside class="pt-nav" aria-label="Dokumente"><div class="pt-nav-tools">' + workspaceBarHtml() + positionBarHtml() + '</div>';
-    h += filtersHtml();
     h += '<div class="pt-corpus-search"><input id="pt-corpus-q" type="search" aria-label="Korpus durchsuchen" placeholder="Korpus durchsuchen" value="' +
         EC.escapeHtml(corpusQuery) + '"></div>';
+    h += filtersHtml();
     h += '<div class="pt-nav-list' + (corpusQuery.trim() ? ' is-searching' : '') + '" id="pt-corpus-list">' + corpusListHtml() + '</div></aside>';
     return h;
 }
 
-function categoryDotsHtml(cats) {
-    const set = ALL_CATS.filter(function(c) { return catLevel(cats[c]) > 0; });
-    if (!set.length) return '';
-    return '<span class="pt-nav-cats" aria-hidden="true">' + set.map(function(c) {
-        return '<span class="chip-dot' + (catLevel(cats[c]) === 1 ? ' is-partial' : '') + '" style="--chip-color:' +
-            EC.escapeHtml(CAT_COLOR[c] || '') + '"></span>';
-    }).join('') + '</span>';
+// The decision in words, and who took it where that is not the reviewer. Who decided how in
+// a dispute stands in the comparison beside the text.
+function listDecision(p) {
+    const all = othersShown(p) ? humanJudgements(p) : [];
+    if (all.length) return decisionLabel(all[0].record.decision) + (all[0].key ? ' (' + all.map(function(j) { return j.label; }).join(', ') + ')' : '') +
+        (categoriesDiffer(p) ? ', Kategorien uneinig' : '');
+    const subject = paperSubject(p);
+    return subject.kind === 'expert' ? decisionLabel(subject.record.decision) + ' (Expert:innen)' : '';
+}
+
+// Only rows that differ from the finished state are marked: open, disputed and own work.
+function listMarkHtml(p, st) {
+    const mark = isDisputed(p) ? 'uneinig' : (st === 'none' || st === 'erfasst' ? st : '');
+    return mark ? '<span class="pt-nav-mark pt-mark-' + mark + '" aria-hidden="true"></span>' : '';
 }
 
 function corpusListHtml() {
@@ -3137,17 +3495,14 @@ function corpusListHtml() {
     if (!rows.length) return '<p class="pt-muted pt-corpus-empty">' + (q
         ? 'Keine Treffer für &bdquo;' + EC.escapeHtml(corpusQuery) + '&ldquo;.'
         : 'Keine Dokumente in dieser Auswahl.') + '</p>';
-    // the assignee shows only while the list is not narrowed to one of them
-    const showAssignee = assigneeFilterAvailable() && activeAssignee() === 'alle';
+    // the assignee shows only in the queue, while it is not narrowed to one of them
+    const showAssignee = assigneeFilterAvailable() && state.statusFilter === 'offen' && activeAssignee() === 'alle';
     return rows.map(function(result, n) {
         const p = result.paper, i = result.index;
         const st = listState(p);
         const who = showAssignee ? assigneeLabel(assigneeOf(p)) : '';
-        const peers = peerKeysFor(p).map(function(key) {
-            return peerTracks[key].label + ': ' + peerTracks[key].records[p.id].decision;
-        }).join(', ');
-        const cats = currentCategories(p);
-        const catNames = ALL_CATS.filter(function(c) { return catLevel(cats[c]) > 0; }).map(function(c) { return CAT_LABELS[c]; });
+        const decision = listDecision(p), disputed = isDisputed(p);
+        const cats = listCategories(p);
         const badge = q ? '<span class="pt-hit-badge">' + EC.escapeHtml(result.kind === 'Text'
             ? result.count + ' Texttreffer' : result.kind) + '</span>' : '';
         const active = i === state.index;
@@ -3157,16 +3512,15 @@ function corpusListHtml() {
         return '<button type="button" class="pt-nav-item' + (active ? ' active' : '') + '" data-i="' + i + '"' +
             (tabStop ? '' : ' tabindex="-1"') +
             (active ? ' aria-current="true"' : '') + ' data-state="' + st + '" data-match-kind="' + EC.escapeHtml(result.kind || '') + '">' +
-            '<span class="pt-nav-mark pt-mark-' + st + '" aria-hidden="true"></span>' +
             '<span class="pt-nav-text"><span class="pt-nav-t" title="' + EC.escapeHtml(p.title || '(ohne Titel)') + '">' + EC.escapeHtml(p.title || '(ohne Titel)') + '</span>' +
             '<span class="pt-nav-m">' + EC.escapeHtml(p.author_year || p.authors || 'Autor:in/Jahr unbekannt') +
             (who ? '<span class="pt-nav-assignee">, ' + EC.escapeHtml(who) + '</span>' : '') +
-            (peers ? '<span class="pt-nav-peers">, bewertet von ' + EC.escapeHtml(peers) + '</span>' : '') +
-            (recordUnsaved(p) || drafts[draftKey(p.id)] && drafts[draftKey(p.id)].dirty ? '<span class="pt-nav-draft">, nicht gespeichert</span>' : '') +
-            (fulltextManifest !== null && textTier(p) ? '<span class="pt-nav-textstate">, ' + (textTier(p) === 1 ? 'nur Abstract' : 'kein Papertext') + '</span>' : '') + '</span>' +
+            (disputed ? ', Entscheidung uneinig' : (decision ? ', ' + EC.escapeHtml(decision) : '')) +
+            (recordUnsaved(p) || drafts[draftKey(p.id)] && drafts[draftKey(p.id)].dirty ? '<span class="pt-nav-draft">, ' + (project && !recordUnsaved(p) && !unsaved[draftKey(p.id)] ? 'Entwurf' : 'nicht gespeichert') + '</span>' : '') +
+            (fulltextManifest !== null && textTier(p) ? '<span class="pt-nav-textstate">, ' + (textTier(p) === 1 ? 'nur Abstract' : 'kein Papertext') + '</span>' : '') + categoryDotsHtml(cats) + '</span>' +
             (q && result.kind === 'DOI' && p.doi ? '<span class="pt-nav-id">DOI ' + EC.escapeHtml(p.doi) + '</span>' : '') +
-            '</span>' + categoryDotsHtml(cats) + badge +
-            '<span class="pt-sr-only">, ' + statusLabel(st) + (who ? ', zugeteilt: ' + EC.escapeHtml(who) : '') + (catNames.length ? ', ' + EC.escapeHtml(catNames.join(', ')) : '') + '</span>' +
+            '</span>' + badge + listMarkHtml(p, st) +
+            '<span class="pt-sr-only">, ' + statusLabel(st) + (who ? ', zugeteilt: ' + EC.escapeHtml(who) : '') + (cats.length ? ', ' + EC.escapeHtml(cats.map(listCategoryText).join(', ')) : '') + '</span>' +
             '</button>';
     }).join('');
 }
@@ -3184,6 +3538,7 @@ function refreshCorpusList() {
     if (nav) nav.outerHTML = positionBarHtml();
     const filters = document.querySelector('.pt-nav .pt-list-filters');
     if (filters) { filters.outerHTML = filtersHtml(); bindFilters(); }
+    refreshNextButton();
 }
 
 function openPaper(index) {
@@ -3215,49 +3570,43 @@ function bindCorpusItems() {
 
 function bindFilters() {
     const filters = document.querySelector('.pt-nav .pt-list-filters'); if (!filters) return;
-    // a label that does not fit its column takes the whole row instead of being cut
-    filters.querySelectorAll('.pt-cat-filter-group .category-chip').forEach(function(chip) {
-        const label = chip.querySelector('.chip-label');
-        if (label && label.scrollWidth > label.clientWidth) chip.classList.add('is-wide');
-    });
     filters.querySelectorAll('[data-status]').forEach(function(btn) {
         btn.addEventListener('click', function() {
             state.statusFilter = btn.dataset.status;
             if (state.statusFilter === 'offen') state.catFilter = [];
-            // the hidden assignee filter is cleared, so the counts of Alle and Offen stay
-            // true for what a click on them shows
-            if (state.statusFilter === 'erfasst') state.assigneeFilter = 'alle';
+            // the hidden assignee filter is cleared, so the counts stay true for what a
+            // click on them shows
+            if (state.statusFilter !== 'offen') state.assigneeFilter = 'alle';
             refreshCorpusList();
             syncUrl();
+            // the dispute button changes what it leads to and keeps the focus all the same
             const again = document.querySelector('.pt-nav [data-status="' + state.statusFilter + '"]');
             if (again) again.focus();
         });
     });
-    filters.querySelectorAll('[data-assignee]').forEach(function(btn) {
-        btn.addEventListener('click', function() {
-            state.assigneeFilter = btn.dataset.assignee;
-            const rows = visibleRows();
-            if (rows.length && !rows.some(function(r) { return r.index === state.index; })) {
-                state.index = rows[0].index;
-                renderScreening();
-                return;
-            }
+    const redrawn = function(name) {
+        const again = document.querySelector('.pt-nav [data-filter="' + name + '"]');
+        if (again) again.focus();
+    };
+    const assignee = filters.querySelector('[data-filter="assignee"]');
+    if (assignee) assignee.addEventListener('change', function() {
+        state.assigneeFilter = assignee.value || 'alle';
+        const rows = visibleRows();
+        if (rows.length && !rows.some(function(r) { return r.index === state.index; })) {
+            state.index = rows[0].index;
+            renderScreening();
+        } else {
             refreshCorpusList();
             syncUrl();
-            const again = document.querySelector('.pt-nav [data-assignee="' + state.assigneeFilter + '"]');
-            if (again) again.focus();
-        });
+        }
+        redrawn('assignee');
     });
-    filters.querySelectorAll('.category-chip[data-cat]').forEach(function(btn) {
-        btn.addEventListener('click', function() {
-            const c = btn.dataset.cat;
-            const at = state.catFilter.indexOf(c);
-            if (at === -1) state.catFilter.push(c); else state.catFilter.splice(at, 1);
-            refreshCorpusList();
-            syncUrl();
-            const again = document.querySelector('.pt-nav .pt-cat-filter [data-cat="' + c + '"]');
-            if (again) again.focus();
-        });
+    const category = filters.querySelector('[data-filter="category"]');
+    if (category) category.addEventListener('change', function() {
+        state.catFilter = category.value ? category.value.split(',') : [];
+        refreshCorpusList();
+        syncUrl();
+        redrawn('category');
     });
 }
 
@@ -3313,21 +3662,9 @@ function versionMetaHtml(p) {
     return h;
 }
 
-const SEARCH_TERMS_KEY = 'femprompt-prisma-search-terms/0.1';
-const DEFAULT_SEARCH_TERMS = {
-    Prompting: ['prompt', 'prompt engineering', 'system prompt', 'few-shot', 'zero-shot', 'chain-of-thought'],
-    Generative_KI: ['large language model', 'generative ai', 'chatgpt', 'gpt-4', 'chatbot'],
-    AI_Literacies: ['ai literacy', 'critical ai', 'competenc', 'curriculum', 'training'],
-    KI_Sonstige: ['machine learning', 'predictive risk', 'decision support', 'algorithm'],
-    Soziale_Arbeit: ['social work', 'social service', 'child welfare', 'counsel', 'casework', 'soziale arbeit'],
-    Bias_Ungleichheit: ['bias', 'stereotyp', 'discriminat', 'inequalit', 'marginaliz', 'harm'],
-    Gender: ['gender', 'women', 'female', 'non-binary', 'queer', 'transgender'],
-    Diversitaet: ['diversity', 'intersection', 'inclusi', 'race', 'ethnic', 'disability'],
-    Feministisch: ['feminis', 'standpoint', 'data feminism', 'matrix of domination', 'care ethics'],
-    Fairness: ['fairness', 'mitigat', 'debias', 'audit', 'accountab']
-};
+const SEARCH_TERMS_KEY = FORMAT + '-search-terms/0.1';
 let inTextCatalogOpen = false;
-let selectedTermCat = 'Prompting';
+let selectedTermCat = '';
 let inTextAcOpen = false;
 let inTextAcIndex = -1;
 
@@ -3389,7 +3726,7 @@ function allSearchCatalogEntries() {
         out.push({ term: item.term, cat: item.cat || 'Allgemein', custom: true });
     });
     ALL_CATS.forEach(function(cat) {
-        ((project ? project.terms : DEFAULT_SEARCH_TERMS)[cat] || []).forEach(function(term) {
+        ((project ? project.terms : HOST.terms || {})[cat] || []).forEach(function(term) {
             const key = cat + ':' + term.toLowerCase();
             if (seen[key]) return;
             seen[key] = true;
@@ -3506,20 +3843,29 @@ function renderInTextAc(query) {
     });
 }
 
-function quickChipHtml(term, cat, hits, isCustom, isHistory) {
+// A search stem such as "competenc" ends in an ellipsis where the text only has longer words.
+function termLabel(term, lowerText) {
+    const needle = term.toLowerCase();
+    let at = lowerText.indexOf(needle);
+    if (at === -1) return term;
+    for (; at !== -1; at = lowerText.indexOf(needle, at + needle.length))
+        if (!/\p{L}/u.test(lowerText.charAt(at + needle.length))) return term;
+    return term + '…';
+}
+
+const QUICK_TERMS = 4; // what fits one line of the reading column
+
+function quickChipHtml(term, cat, hits, isCustom, isHistory, lowerText) {
     const active = appliedInTextQuery && appliedInTextQuery.toLowerCase() === term.toLowerCase();
     const catLabel = CAT_LABELS[cat] || (cat === 'Allgemein' ? 'Allgemein' : (isHistory ? 'Zuletzt gesucht' : 'Begriff'));
     const color = CAT_COLOR[cat] || '';
     const styleAttr = color ? ' style="--chip-color:' + EC.escapeHtml(color) + '"' : '';
-    const dot = color
-        ? '<span class="chip-dot" aria-hidden="true" style="--chip-color:' + EC.escapeHtml(color) + '"></span>'
-        : '<span class="chip-dot pt-qchip-dot-neutral" aria-hidden="true"></span>';
     const tip = catLabel + ': „' + term + '“ (' + hits + ' Treffer im Text)';
     let h = '<span class="pt-qchip-wrap' + (hits === 0 ? ' is-zero' : '') + (isCustom || isHistory ? ' has-del' : '') + '"' + styleAttr + '>';
     h += '<button type="button" class="pt-qchip' + (active ? ' active' : '') + (hits > 0 ? ' has-hits' : '') +
         '" data-search-term="' + EC.escapeHtml(term) + '" data-search-cat="' + EC.escapeHtml(cat || '') +
         '" aria-pressed="' + (active ? 'true' : 'false') + '" title="' + EC.escapeHtml(tip) + '"' + styleAttr + '>' +
-        dot + '<span class="pt-qchip-text">' + EC.escapeHtml(term) + '</span>' +
+        '<span class="pt-qchip-text">' + EC.escapeHtml(isCustom || isHistory ? term : termLabel(term, lowerText || '')) + '</span>' +
         '<span class="pt-qchip-count">' + hits + '</span></button>';
     if (isCustom || isHistory) {
         h += '<button type="button" class="pt-qchip-del" data-del-term="' + EC.escapeHtml(term) + '" data-del-cat="' +
@@ -3533,7 +3879,7 @@ function inTextQuickHtml(docPlainText) {
     const lowerText = String(docPlainText || '').toLowerCase();
     const store = readSearchTerms();
     const entries = allSearchCatalogEntries();
-    const hitChipHtml = [];
+    const own = [], found = [];
     const seenQuick = {};
     // 1. Custom and recent history terms that occur in this text
     store.custom.forEach(function(item) {
@@ -3542,7 +3888,7 @@ function inTextQuickHtml(docPlainText) {
         const hits = lowerText ? countOcc(lowerText, lower) : 0;
         if (hits > 0) {
             seenQuick[lower] = true;
-            hitChipHtml.push(quickChipHtml(item.term, item.cat || 'Allgemein', hits, true, false));
+            own.push([item.term, item.cat || 'Allgemein', hits, true, false]);
         }
     });
     store.history.slice(0, 6).forEach(function(term) {
@@ -3552,7 +3898,7 @@ function inTextQuickHtml(docPlainText) {
         const linked = entries.find(function(e) { return e.term.toLowerCase() === lower; });
         if (hits > 0) {
             seenQuick[lower] = true;
-            hitChipHtml.push(quickChipHtml(term, linked ? linked.cat : '', hits, false, true));
+            own.push([term, linked ? linked.cat : '', hits, false, true]);
         }
     });
     // 2. Category terms that have hits in the active document
@@ -3562,24 +3908,22 @@ function inTextQuickHtml(docPlainText) {
         const hits = lowerText ? countOcc(lowerText, lower) : 0;
         if (hits > 0) {
             seenQuick[lower] = true;
-            hitChipHtml.push(quickChipHtml(entry.term, entry.cat, hits, entry.custom, false));
+            found.push([entry.term, entry.cat, hits, entry.custom, false]);
         }
     });
 
-    let h = '<div class="pt-intext-hits" role="group" aria-label="Treffer-Schlagworte im aktuellen Text">';
-    if (hitChipHtml.length) {
-        h += '<span class="pt-intext-qlabel">Treffer im Text</span>' + hitChipHtml.slice(0, 12).join('');
-    } else {
-        h += '<span class="pt-intext-qlabel">Keine Kuratier-Schlagworte im aktuellen Text</span>';
-    }
+    let h = '<div class="pt-intext-hits" role="group" aria-label="Suchbegriffe im aktuellen Text">';
+    // one line: own terms first, then the most frequent; the rest stands in the panel below
+    found.sort(function(a, b) { return b[2] - a[2]; });
+    const quick = own.concat(found).slice(0, QUICK_TERMS);
+    h += quick.length ? quick.map(function(args) { return quickChipHtml.apply(null, args.concat(lowerText)); }).join('')
+        : '<span class="pt-intext-qlabel">Keine Suchbegriffe im Text</span>';
     h += '<button type="button" class="pt-intext-cat-toggle' + (inTextCatalogOpen ? ' is-open' : '') + '" id="pt-intext-cat-toggle" aria-expanded="' + (inTextCatalogOpen ? 'true' : 'false') + '">' +
-        '<span>Schlagworte &amp; eigene Begriffe</span><i class="fas fa-chevron-' + (inTextCatalogOpen ? 'up' : 'down') + '" aria-hidden="true"></i></button>';
+        '<span>Alle Suchbegriffe</span><i class="fas fa-chevron-' + (inTextCatalogOpen ? 'up' : 'down') + '" aria-hidden="true"></i></button>';
     h += '</div>';
     h += '<div class="pt-intext-cat-panel" id="pt-intext-cat-panel"' + (inTextCatalogOpen ? '' : ' hidden') + '>';
-    h += '<div class="pt-intext-custom-bar">' +
-        '<label class="pt-intext-clabel" for="pt-term-input">Eigenen Suchbegriff zuordnen</label>' +
-        '<input id="pt-term-input" type="text" class="pt-term-input" autocomplete="off" placeholder="Begriff eingeben (z. B. prompt engineering)" value="' + EC.escapeHtml(appliedInTextQuery || '') + '">' +
-        '<label class="pt-sr-only" for="pt-term-cat">Kategorie für den Suchbegriff</label>' +
+    h += '<div class="pt-intext-custom-bar" id="pt-term-bar"' + (String(appliedInTextQuery || '').length < 2 ? ' hidden' : '') + '>' +
+        '<label for="pt-term-cat">„<span id="pt-term-new">' + EC.escapeHtml(appliedInTextQuery || '') + '</span>“ merken für</label>' +
         '<select id="pt-term-cat" class="pt-term-cat">' +
         ALL_CATS.map(function(c) {
             return '<option value="' + EC.escapeHtml(c) + '"' + (selectedTermCat === c ? ' selected' : '') + '>' +
@@ -3587,7 +3931,7 @@ function inTextQuickHtml(docPlainText) {
         }).join('') +
         '<option value="Allgemein"' + (selectedTermCat === 'Allgemein' ? ' selected' : '') + '>Allgemein (übergreifend)</option>' +
         '</select>' +
-        '<button type="button" class="pt-btn pt-btn-sm pt-term-save-btn" id="pt-term-save">Zu Kategorie speichern</button>' +
+        '<button type="button" class="pt-btn pt-btn-sm" id="pt-term-save">Merken</button>' +
         '</div>';
     h += '<div class="pt-intext-cat-grid">';
     if (store.history.length) {
@@ -3596,10 +3940,13 @@ function inTextQuickHtml(docPlainText) {
                 const lower = term.toLowerCase();
                 const hits = lowerText ? countOcc(lowerText, lower) : 0;
                 const linked = entries.find(function(e) { return e.term.toLowerCase() === lower; });
-                return quickChipHtml(term, linked ? linked.cat : '', hits, false, true);
+                return quickChipHtml(term, linked ? linked.cat : '', hits, false, true, lowerText);
             }).join('') + '</div></div>';
     }
-    ALL_CATS.concat(['Allgemein']).forEach(function(cat) {
+    // one column per category group, so the panel stays short
+    CAT_GROUPS.map(function(group) { return group.cats; }).concat([['Allgemein']]).forEach(function(cats) {
+        h += '<div class="pt-term-column">';
+        cats.forEach(function(cat) {
         const catEntries = entries.filter(function(e) { return e.cat === cat; });
         if (!catEntries.length) return;
         const label = CAT_LABELS[cat] || 'Allgemein';
@@ -3610,8 +3957,10 @@ function inTextQuickHtml(docPlainText) {
         h += '<div class="pt-intext-cat-group"><span class="pt-intext-gname">' + dot + EC.escapeHtml(label) + '</span><div class="pt-intext-gchips">' +
             catEntries.map(function(e) {
                 const hits = lowerText ? countOcc(lowerText, e.term.toLowerCase()) : 0;
-                return quickChipHtml(e.term, e.cat, hits, e.custom, false);
+                return quickChipHtml(e.term, e.cat, hits, e.custom, false, lowerText);
             }).join('') + '</div></div>';
+    });
+        h += '</div>';
     });
     h += '</div></div>';
     return h;
@@ -3649,11 +3998,10 @@ function bindInTextQuick(quick) {
     const catSelect = quick.querySelector('#pt-term-cat');
     if (catSelect) catSelect.addEventListener('change', function() { selectedTermCat = catSelect.value; });
     const saveTermBtn = quick.querySelector('#pt-term-save');
-    const termInput = quick.querySelector('#pt-term-input');
     const saveCustomTerm = function() {
         const box = document.getElementById('pt-intext');
-        const val = ((termInput && termInput.value.trim()) || (box && box.value.trim()) || '').trim();
-        const cat = (catSelect && catSelect.value) || selectedTermCat || 'Prompting';
+        const val = box ? box.value.trim() : '';
+        const cat = (catSelect && catSelect.value) || selectedTermCat || ALL_CATS[0];
         if (val.length < 2) return;
         selectedTermCat = cat;
         inTextAcOpen = false;
@@ -3662,11 +4010,9 @@ function bindInTextQuick(quick) {
         if (box) box.value = val;
         applyInText(val);
         refreshInTextQuick();
+        if (box) box.focus();
     };
     if (saveTermBtn) saveTermBtn.addEventListener('click', saveCustomTerm);
-    if (termInput) termInput.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') { e.preventDefault(); saveCustomTerm(); }
-    });
     quick.querySelectorAll('.pt-qchip[data-search-term]').forEach(function(btn) {
         btn.addEventListener('click', function() {
             const term = btn.dataset.searchTerm || '';
@@ -3684,6 +4030,8 @@ function bindInTextQuick(quick) {
             e.stopPropagation();
             removeSearchTerm(btn.dataset.delTerm, btn.dataset.delCat || '');
             refreshInTextQuick();
+            const box = document.getElementById('pt-intext');
+            if (box) box.focus();
         });
     });
 }
@@ -3700,7 +4048,7 @@ function readingShellHtml(p) {
     const sourceUrl = normalizedSourceUrl(p.url);
     h += '<dl class="pt-paper-metadata">' +
         '<div><dt>Autor:innen</dt><dd>' + EC.escapeHtml(authorDisplay(p)) + '</dd></div>' +
-        '<div><dt>Jahr</dt><dd>' + EC.escapeHtml(p.publication_year || p.year || 'nicht angegeben') + '</dd></div>' +
+        (project && !(p.publication_year || p.year) ? '' : '<div><dt>Jahr</dt><dd>' + EC.escapeHtml(p.publication_year || p.year || 'nicht angegeben') + '</dd></div>') +
         (p.journal ? '<div><dt>Publikation</dt><dd>' + EC.escapeHtml(p.journal) + '</dd></div>' : '') +
         (doi ? '<div class="pt-meta-doi"><dt>DOI</dt><dd class="mono"><a class="pt-doi-link" href="' + EC.escapeHtml(doiHref(doi)) +
             '" target="_blank" rel="noopener noreferrer" title="DOI ' + EC.escapeHtml(doi) + ' öffnen">' + EC.escapeHtml(doi) + '</a></dd></div>' : '') +
@@ -3716,20 +4064,21 @@ function readingShellHtml(p) {
         '<div class="pt-intext-box">' +
         '<div class="pt-intext-row">' +
         '<i class="fas fa-search pt-intext-icon" aria-hidden="true"></i>' +
-        '<input id="pt-intext" type="search" autocomplete="off" spellcheck="false" aria-label="Im Text suchen" aria-keyshortcuts="Enter Shift+Enter" placeholder="Im Text suchen oder unten Schlagwort anklicken…">' +
+        '<input id="pt-intext" type="search" autocomplete="off" spellcheck="false" aria-label="Im Text suchen" aria-keyshortcuts="Enter Shift+Enter" placeholder="Im Text suchen oder Suchbegriff anklicken…">' +
         '<span class="pt-intext-count" id="pt-intext-count" aria-hidden="true"></span>' +
         '<button type="button" class="pt-intext-nav" id="pt-intext-prev" aria-label="Vorheriger Treffer" hidden>&lsaquo;</button>' +
         '<button type="button" class="pt-intext-nav" id="pt-intext-next" aria-label="Nächster Treffer" hidden>&rsaquo;</button>' +
-        (canEdit() ? '<button type="button" class="pt-btn pt-pin-hit" id="pt-pin-hit" disabled aria-describedby="pt-pin-help">Treffer anheften</button>' +
+        (canEdit() ? '<button type="button" class="pt-btn pt-pin-hit" id="pt-pin-hit" disabled title="Treffer als Beleg einer Kategorie speichern" aria-describedby="pt-pin-help">Treffer anheften</button>' +
             '<span class="pt-sr-only" id="pt-pin-help">Heftet den aktuellen Treffer als Beleg an eine Kategorie. Eine markierte Textstelle lässt sich ebenso anheften. ' +
             'Ein Paper-Beleg setzt eine leere Kategorie auf teilweise.</span>' : '') +
         '</div>' +
         '<div class="pt-intext-ac" id="pt-intext-ac" role="listbox" aria-label="Passende Begriffe" hidden></div>' +
         '<div class="pt-intext-quick" id="pt-intext-quick">' + inTextQuickHtml('') + '</div>' +
-        '</div></div>';
-    h += '<div class="pt-anno-tools" id="pt-annotations" hidden></div>';
+        '</div>' +
+        // stays in view with the search, since passages without a place in the text are named here
+        '<div class="pt-anno-tools" id="pt-annotations" hidden></div></div>';
     h += '<div class="pt-layer-band" id="pt-layer-band" hidden>' + EC.escapeHtml(layerNote) + '</div>';
-    h += '<div class="pt-doc" id="pt-doc"><p class="pt-muted">Text lädt…</p></div>';
+    h += '<div class="pt-doc' + (project && project.excerpts ? ' pt-doc--excerpts' : '') + '" id="pt-doc"><p class="pt-muted">Text lädt…</p></div>';
     h += '</div></article></div>';
     return h;
 }
@@ -3749,6 +4098,12 @@ function loadReadingInto(p) {
     );
 }
 
+// A blank line separates paragraphs and a line break inside one counts as a space. No other sign has
+// a meaning, so a quotation is the wording of the source. scripts/build.mjs holds the same rule.
+function plainParagraphs(text) {
+    return text.replace(/\r\n?/g, '\n').replace(/^\s*\n|\n\s*$/g, '').split(/\n\s*\n/).map(function(block) { return block.replace(/\n/g, ' '); });
+}
+
 // Apply a reading response. A response whose token is no longer current belongs to a
 // paper the reviewer has already left; it is dropped so a slow load can never paint
 // over the paper opened later (out-of-order regression, pilot). Returns whether applied.
@@ -3757,7 +4112,8 @@ function applyReading(token, p, full, kdmd) {
     readingPending = false;
     docHtmlAi = kdmd ? renderMarkdown(splitDocLayers(kdmd).ai || '') : '';
     if (full && full.trim()) {
-        docHtmlPaper = renderMarkdown(paperBodyMarkdown(full, p), { paper: p });
+        docHtmlPaper = project ? plainParagraphs(full).map(function(text) { return '<p class="pt-doc-p">' + EC.escapeHtml(text) + '</p>'; }).join('')
+            : renderMarkdown(paperBodyMarkdown(full, p), { paper: p });
         currentTextSource = 'raw';
     } else if (abstractUsableForReading(p)) {
         docHtmlPaper = '<p class="pt-doc-p">' + inlineMd(replaceGlyphNames(p.abstract)) + '</p>';
@@ -3788,20 +4144,24 @@ function referenceLayerAvailable() {
 }
 
 // Converted full texts often start with publisher front matter; the reading surface
-// opens at the first heading (preferably the abstract). Only the text scrolls, so the
-// title and metadata stay in view.
+// opens at the abstract, else at the first heading. Only the text scrolls, so the title
+// and metadata stay in view and the front matter stays one scroll above.
+const ABSTRACT_START = /^(?:abstract|a b s t r a c t|zusammenfassung|(?:executive )?summary)(?!\p{L})/iu;
 function jumpToFirstHeading(doc) {
     const surface = doc.closest('.pt-reading-surface');
     if (!surface) return;
     window.setTimeout(function() {
         const headings = doc.querySelectorAll('h1, h2, h3');
-        let target = null;
-        headings.forEach(function(h) { if (!target && /abstract|zusammenfassung|summary/i.test(h.textContent)) target = h; });
-        if (!target) target = headings[0];
+        // a summary far into the text closes it and is no place to begin
+        const abstract = Array.prototype.find.call(doc.querySelectorAll('h1, h2, h3, h4, p'), function(el) {
+            return ABSTRACT_START.test(el.textContent.trim().replace(/\s+/g, ' ')) &&
+                el.getBoundingClientRect().top - doc.getBoundingClientRect().top < doc.offsetHeight * 0.25;
+        });
+        const target = abstract || headings[0];
         if (!target) return;
         const offset = target.getBoundingClientRect().top - surface.getBoundingClientRect().top + surface.scrollTop;
         // short front matter stays in view; only a preamble longer than the pane is skipped
-        if (offset < surface.clientHeight * 0.8) return;
+        if (!abstract && offset < surface.clientHeight * 0.8) return;
         const bar = surface.querySelector('.pt-intext-bar');
         surface.scrollTop = Math.max(0, offset - (bar ? bar.getBoundingClientRect().height + 12 : 12));
     }, 0);
@@ -3866,8 +4226,8 @@ function applyInText(q) {
         btn.classList.toggle('active', match);
         btn.setAttribute('aria-pressed', match ? 'true' : 'false');
     });
-    const termIn = document.getElementById('pt-term-input');
-    if (termIn && document.activeElement !== termIn) termIn.value = q;
+    const termNew = document.getElementById('pt-term-new');
+    if (termNew) { termNew.textContent = q; document.getElementById('pt-term-bar').hidden = q.length < 2; }
     if (q.length < 2) { if (cnt) cnt.textContent = ''; if (pinBtn) pinBtn.disabled = true; setStepping(false); refreshAnnotations(); return; }
     const ql = q.toLowerCase();
     const walker = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT, null);
@@ -3955,16 +4315,60 @@ function captureAnchor(doc, range) {
     return { start, end, prefix: text.slice(Math.max(0, start - 40), start), suffix: text.slice(end, end + 40) };
 }
 
+// A selection that begins or ends inside a word takes in the whole word. Only the text of
+// the same block counts, since the text of two blocks adjoins without a space.
+const TEXT_BLOCK = 'p, li, h1, h2, h3, h4, h5, h6, td, th, dt, dd, blockquote, .pt-doc';
+function wholeWordRange(range) {
+    const owner = range.startContainer.ownerDocument;
+    const textNodes = function(root) {
+        const walker = owner.createTreeWalker(root, 4), out = [];
+        while (walker.nextNode()) out.push(walker.currentNode);
+        return out;
+    };
+    const root = range.commonAncestorContainer;
+    const parts = (root.nodeType === 3 ? [root] : textNodes(root)).filter(function(n) { return range.intersectsNode(n); }).map(function(n) {
+        return { node: n, from: n === range.startContainer ? range.startOffset : 0, to: n === range.endContainer ? range.endOffset : n.length };
+    }).filter(function(part) { return part.node.data.slice(part.from, part.to).trim(); });
+    if (!parts.length) return range;
+    const word = function(ch) { return /[\p{L}\p{N}\p{M}\u00ad]/u.test(ch || ''); };
+    const edge = function(node, offset, step) {
+        const block = node.parentElement.closest(TEXT_BLOCK);
+        const nodes = textNodes(block).filter(function(n) { return n.parentElement.closest(TEXT_BLOCK) === block; });
+        const text = nodes.map(function(n) { return n.data; }).join('');
+        let at = offset;
+        for (const n of nodes) { if (n === node) break; at += n.length; }
+        while (word(text[at - 1]) && word(text[at])) at += step;
+        for (const n of nodes) {
+            if (at < n.length || at === n.length && step > 0) return [n, at];
+            at -= n.length;
+        }
+        return [node, offset];
+    };
+    const first = parts[0], last = parts[parts.length - 1];
+    const lead = first.node.data.slice(first.from, first.to), tail = last.node.data.slice(last.from, last.to);
+    const start = edge(first.node, first.from + lead.length - lead.trimStart().length, -1);
+    const end = edge(last.node, last.to - tail.length + tail.trimEnd().length, 1);
+    const whole = owner.createRange();
+    whole.setStart(start[0], start[1]);
+    whole.setEnd(end[0], end[1]);
+    return whole;
+}
+
 function resolveAnchor(doc, ev, text = doc.textContent) {
     const a = ev.anchor;
     if (a != null && (!Number.isSafeInteger(a.start) || a.start < 0 ||
         !Number.isSafeInteger(a.end) || a.end <= a.start || typeof a.prefix !== 'string' ||
         typeof a.suffix !== 'string' || a.prefix.length > 40 || a.suffix.length > 40)) return null;
-    const quote = String(ev.snippet || ev.term || '').trim();
+    const stored = String(ev.snippet || ev.term || '').trim();
+    // only wording that is not in the text as it stands can need the repair
+    const worded = function(value) { return text.indexOf(value) !== -1 ? value : replaceGlyphNames(value); };
+    const quote = worded(stored);
     // Search pins retain a longer display snippet around the actual hit.
     const term = String(ev.term || '').trim();
-    const needle = a && a.end - a.start === term.length ? term : quote;
-    if (!needle || (a && needle.length !== a.end - a.start)) return null;
+    const needle = a && a.end - a.start === term.length ? worded(term) : quote;
+    // A quotation repaired here was anchored in the unrepaired text and is found by its words.
+    const repaired = needle !== term && needle !== stored;
+    if (!needle || (a && !repaired && needle.length !== a.end - a.start)) return null;
     const span = start => ({ start, end: start + needle.length });
     let pos = text.indexOf(needle);
     if (pos < 0) return null;
@@ -4095,22 +4499,21 @@ function visibleEvidence(p, comparison) {
     const subject = paperSubject(p);
     const editable = railEditable(p, subject);
     const own = editable ? workingDecisionRecord() : subject.record;
-    const label = project ? 'Ich (Demo)' : state.reviewer || 'Eigene Bewertung';
+    const label = project ? 'Ich' : state.reviewer || 'Eigene Bewertung';
     const items = evidenceItems(p, own, 'own', label, editable && !comparison);
-    for (const key of peerKeysFor(p)) {
+    for (const key of shownPeerKeys(p)) {
         const peer = peerTracks[key];
-        items.push(...evidenceItems(p, peer.records[p.id], 'peer-' + key, peer.label + ' (' + key + ')', false));
+        items.push(...evidenceItems(p, peer.records[p.id], 'peer-' + key, project ? peer.label : peer.label + ' (' + key + ')', false, peer.codes));
     }
     if (comparison) {
         // Only the separate read-only comparison can request machine annotations.
         if (project) {
             const evidence = {};
-            const quotes = p.text.split('\n\n');
-            for (const [cat, indices] of Object.entries(project.comparison?.[p.id] || {})) {
+            const quotes = plainParagraphs(p.text);
+            for (const [cat, indices] of Object.entries(machineComparison(p) || {})) {
                 evidence[cat] = indices.map(i => ({snippet:quotes[i], source_layer:'paper'}));
             }
-            const source = typeof project.comparisonLabel === 'string' && project.comparisonLabel.trim();
-            items.push(...evidenceItems(p, {evidence}, 'machine', source || 'Beispielcodierung', false));
+            items.push(...evidenceItems(p, {evidence}, 'machine', project.comparisonLabel || 'Maschinelle Codierung', false));
         } else if (ownRecord(p) && !canEdit() && runActor === 'human' && !acceptanceMode && !trialMode) {
             items.push(...evidenceItems(p, agentTrack.records[p.id], 'machine', 'KI (' + agentTrack.reviewer + ')', false));
         }
@@ -4145,7 +4548,7 @@ function annotationDialog(title, wide = false) {
     return dialog;
 }
 
-function filterAnnotations(host, items, filter, redraw) {
+function filterAnnotations(host, items, filter, redraw, people = true) {
     function dropdown(field, label, pairs) {
         const options = new Map(pairs);
         if (!options.has(filter[field])) filter[field] = '';
@@ -4158,8 +4561,8 @@ function filterAnnotations(host, items, filter, redraw) {
         select.onchange = () => { filter[field] = select.value; redraw(); };
         host.append(select);
     }
-    dropdown('owner', 'Alle Bearbeitenden', items.map(i => [i.owner, i.name]));
-    dropdown('category', 'Alle Codes', items.map(i => [i.code, i.code]));
+    if (people) dropdown('owner', 'Alle Bearbeitenden', items.map(i => [i.owner, i.name]));
+    dropdown('category', 'Alle Kategorien', items.map(i => [i.code, i.code]));
 }
 
 function matchesFilter(item, filter) {
@@ -4194,24 +4597,25 @@ function refreshAnnotations() {
     if (replacingEvidence && work.evidence[replacingEvidence.cat]?.[replacingEvidence.index] !== replacingEvidence.ev) replacingEvidence = null;
     annotationItems = visibleEvidence(paper, false);
     bar.replaceChildren();
+    const comparable = !replacingEvidence && state.readMode !== 'ai' && (project ? othersShown(paper) && (peerKeysFor(paper).length || machineComparison(paper)) :
+        (!trialMode && !acceptanceMode && !canEdit() && runActor === 'human' && ownRecord(paper)));
+    // The comparison filters by person itself, so the page then offers the codes only.
+    if (comparable) annotationFilter.owner = '';
     if (replacingEvidence) {
         bar.textContent = 'Neue Textstelle für ' + replacingEvidence.code + ' markieren';
         annotationButton(bar, 'Abbrechen', () => { replacingEvidence = null; refreshAnnotations(); });
-    } else filterAnnotations(bar, annotationItems, annotationFilter, draw);
+    } else filterAnnotations(bar, annotationItems, annotationFilter, draw, !comparable);
     const count = document.createElement('span');
     count.setAttribute('aria-live','polite');
     bar.append(count);
-    if (!replacingEvidence && state.readMode !== 'ai' && (project || (!trialMode && !acceptanceMode && !canEdit() &&
-            runActor === 'human' && ownRecord(paper)))) {
-        annotationButton(bar, 'Vergleichen', () => compareAnnotations(paper));
-    }
+    if (comparable) annotationButton(bar, 'Textstellen vergleichen', () => compareAnnotations(paper));
     bar.hidden = !annotationItems.length && !bar.querySelector('button');
     function draw() {
         const shown = annotationItems.filter(item => matchesFilter(item, annotationFilter));
         annotationResolved = paintEvidence(doc, shown.filter(item => item.matches));
         const unresolved = shown.length - annotationResolved.size;
-        count.textContent = annotationItems.length ? annotationResolved.size + ' von ' + annotationItems.length +
-            ' markiert' + (unresolved ? ', ' + unresolved + ' nicht zugeordnet' : '') : '';
+        count.textContent = unresolved || shown.length < annotationItems.length ? annotationResolved.size + ' von ' + annotationItems.length +
+            ' Textstellen markiert' + (unresolved ? ', ' + unresolved + ' nicht eindeutig gefunden' : '') : '';
         document.querySelectorAll('#pt-assess-col [data-evidence]').forEach(row => {
             const item = annotationItems.find(i => i.id === row.dataset.evidence);
             const wrap = row.closest('li');
@@ -4228,10 +4632,15 @@ function refreshAnnotations() {
                 };
                 return;
             }
-            const located = annotationResolved.has(item.id);
+            const filtered = !matchesFilter(item, annotationFilter);
+            const located = annotationResolved.has(item.id) || filtered && item.matches && !!resolveAnchor(doc, item.ev, doc.textContent);
             row.title = item.label + (located ? '' : ' – Fundstelle nicht eindeutig');
             row.setAttribute('aria-label', row.title + ': ' + (item.ev.snippet || item.ev.term));
             row.onclick = () => {
+                if (located && filtered) {
+                    annotationFilter = { owner: '', category: '' };
+                    refreshAnnotations();
+                }
                 if (located) jumpEvidence(doc,item);
                 else showEvidence([item.id]);
             };
@@ -4273,7 +4682,7 @@ function showEvidence(ids) {
         });
         const controls = document.createElement('div');
         const select = document.createElement('select');
-        select.setAttribute('aria-label','Code für ' + item.code);
+        select.setAttribute('aria-label','Kategorie für ' + item.code);
         for (const cat of ALL_CATS) select.add(new Option(CAT_LABELS[cat], cat));
         select.value = item.cat;
         controls.append(select);
@@ -4292,7 +4701,7 @@ function showEvidence(ids) {
             if (!copy) unpinEvidence(item.cat, item.index);
             else { markDirty(); refreshAssess(); }
         }
-        const move = annotationButton(controls, 'Code ändern', () => recode(false));
+        const move = annotationButton(controls, 'Kategorie ändern', () => recode(false));
         const add = annotationButton(controls, 'Zusätzlich codieren', () => recode(true));
         move.disabled = add.disabled = true;
         select.onchange = () => {
@@ -4313,7 +4722,7 @@ function showEvidence(ids) {
 
 // Separate, read-only view. Nothing loaded here enters the review cache or export.
 function compareAnnotations(paper) {
-    const dialog = annotationDialog('Markierungen vergleichen', true);
+    const dialog = annotationDialog('Textstellen vergleichen', true);
     const heading = document.createElement('h2');
     heading.textContent = paper.title;
     const filters = document.createElement('div');
@@ -4361,45 +4770,6 @@ function compareAnnotations(paper) {
         if (first) { first.scrollIntoView({block:'nearest'}); first.focus({preventScroll:true}); }
     });
     refresh();
-    if (project) {
-        const label = document.createElement('label');
-        label.textContent = 'Weitere Bewertung aus einem Demo-Export (JSON) vergleichen ';
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = '.json,application/json';
-        const message = document.createElement('span');
-        message.setAttribute('role','status');
-        label.append(input, message);
-        dialog.insertBefore(label,panel);
-        input.onchange = async () => {
-            const file = input.files[0];
-            if (!file) return;
-            input.disabled = true;
-            items = items.filter(i => i.owner !== 'import');
-            try {
-                if (file.size > 2000000) throw Error();
-                const data = JSON.parse(await file.text());
-                const record = data.review?.decisions?.[paper.id];
-                const codes = data.codebook?.categories;
-                if (data.project !== project.id || !record || record.version_id !== paper.version_id ||
-                    record.work_id !== paper.work_id || !Array.isArray(codes) ||
-                    codes.length > 500 || codes.some(c => !/^[a-zA-Z0-9_-]+$/.test(c.key) || typeof c.label !== 'string' ||
-                        !/^#[a-f0-9]{6}$/i.test(c.color))) throw Error();
-                const imported = evidenceItems(paper,record,'import','Import (' + file.name + ')',false,codes);
-                if (!imported.length || imported.some(i => !i.matches || !isPaperEvidence(i.ev) ||
-                    typeof i.ev.snippet !== 'string' || i.ev.snippet.length > 1000)) throw Error();
-                if (imported.length > 1000) throw Error();
-                items.push(...imported);
-                message.textContent = 'Nur zum Lesen. Die Datei bleibt lokal.';
-            } catch {
-                message.textContent = 'Kein passender Export mit gespeicherten Belegen für diese Artikelfassung.';
-            } finally {
-                input.disabled = false;
-                filter.owner = filter.category = '';
-                refresh();
-            }
-        };
-    }
     dialog.showModal();
 }
 
@@ -4415,6 +4785,8 @@ function pinEvidence(cat, term, snippet, origin, anchor) {
     if (!work.evidence[cat]) work.evidence[cat] = [];
     if (anchor && work.evidence[cat].some(ev => ev.anchor?.start === anchor.start &&
             ev.anchor.end === anchor.end && evidenceLayer(ev) === sourceLayer && ev.snippet === snippet)) {
+        // the passage can outlast its category, which marking it again assigns once more
+        if (sourceLayer === 'paper' && !catLevel(work.cats[cat])) { work.cats[cat] = 1; markDirty(); refreshAssess(); return; }
         refreshAnnotations();
         return;
     }
@@ -4443,7 +4815,17 @@ function unpinEvidence(cat, idx) {
     if (catLevel(work.cats[cat]) === 1 && expertLevel !== 1 && !((work.evidence[cat] || []).some(isPaperEvidence))) delete work.cats[cat];
     markDirty();
     refreshAssess();
+    focusCategory(cat);
 }
+
+// The control just used is gone after the redraw, so the focus goes to its category.
+function focusCategory(cat) {
+    const chip = document.querySelector('#pt-assess-col .category-chip[data-cat="' + cat + '"]');
+    if (!chip) return;
+    quietChip = chip; // its explanation would push away what the mouse is about to click next
+    chip.focus({ preventScroll: true });
+}
+let quietChip = null;
 
 // A category set at teilweise or ja needs a Paper Beleg. The one exception is a level
 // taken over unchanged from the consolidated expert decision, recorded per category
@@ -4969,9 +5351,13 @@ function draftFor(p) {
 
 function markDirty() {
     if (!work || !work.pid) return;
+    const first = !work.dirty;
     work.dirty = true;
     drafts[draftKey(work.pid)] = work;
+    // the message is about the state before this change
+    if (project && saveStatus.kind === 'saved') setSaveStatus('local', '');
     saveLocal();
+    if (project && first) refreshCorpusList();
 }
 
 function discardDraft(p) {
@@ -4979,6 +5365,7 @@ function discardDraft(p) {
     work = draftFor(p);
     saveLocal();
     refreshAssess();
+    if (project) refreshCorpusList();
 }
 
 // Categories taken over unchanged from the expert decision and without a Paper pin.
@@ -5064,7 +5451,8 @@ function draftReasons(p, subject, mode) {
     const missing = pinsRequiredForRecord(record, !!(work && work.derivedFromExpert)) ? paperEvidenceMissing(record.categories, record.evidence, record.evidence_basis) : [];
     if (missing.length) reasons.push('Beleg fehlt für ' + missing.map(function(c) { return CAT_LABELS[c]; }).join(', ') +
         '. Textstelle markieren oder Suchtreffer anheften');
-    if (record.decision === 'Exclude' && !record.reason) reasons.push('Ausschlussgrund wählen');
+    // an untouched draft derives Exclude only because nothing is chosen yet
+    if (record.decision === 'Exclude' && !record.reason) reasons.push(subject.kind === 'empty' && !work.dirty ? 'Noch nicht bewertet' : 'Ausschlussgrund wählen');
     if (record.decision === 'Include' && record.override && !record.override_reason) reasons.push('Abweichung begründen');
     if (analysisRequired(record) && !analysisRequirements(record).ok) reasons.push('Analysekodierung unvollständig');
     return reasons;
@@ -5116,7 +5504,7 @@ function categoryChipHtml(cat, level, opts) {
         EC.escapeHtml(CAT_COLOR[cat] || '') + '"' + (opts.inlineDefinition ? ' aria-describedby="pt-cat-def"' : ' title="' + EC.escapeHtml(description.join(' ').trim()) + '"') +
         (opts.disabled ? ' disabled' : '') + '>' +
         '<span class="chip-dot" aria-hidden="true"></span><span class="chip-label">' + EC.escapeHtml(CAT_LABELS[cat] || cat) + '</span>' +
-        (lvl === 1 && !opts.filter ? '<span class="pt-sr-only">, teilweise</span>' : '') +
+        (lvl === 1 ? '<span class="pt-sr-only">, teilweise</span>' : '') +
         (opts.unbelegt ? '<span class="pt-sr-only">, Beleg fehlt</span>' : '') +
         '</button>';
 }
@@ -5143,15 +5531,17 @@ function provenanceLine(p, subject) {
     if (subject.kind === 'expert') {
         return 'Vorbelegt: Expert:innen-Entscheidung';
     }
-    // Another reviewer's record may exist and stands under Andere Bewertungen.
-    return 'Noch keine eigene Bewertung';
+    // The empty controls say so themselves; without them one word names the state. Another
+    // reviewer's record stands under Andere Bewertungen.
+    return railEditable(p, subject) || peerKeysFor(p).length ? '' : 'Offen';
 }
 
-function decisionBadgeHtml(record, colored) {
-    const derived = deriveDecision(record.categories || {});
-    return '<span class="pt-decision ' + (colored ? 'pt-decision-' + decCls(record.decision) : 'pt-decision-neutral') +
-        '" id="pt-decision">' + EC.escapeHtml(record.decision) + '</span>' +
-        (record.override && !expertAdoptedExclusion(record) ? '<span class="pt-derived">abgeleitet: ' + EC.escapeHtml(derived) + '</span>' : '');
+// Stored values stay Include, Exclude and Unclear; a host can keep them as labels.
+const DECISION_LABELS = Object.assign({ Include: 'Einschluss', Exclude: 'Ausschluss', Unclear: 'Unklar' }, HOST.decisionLabels);
+function decisionLabel(decision) { return DECISION_LABELS[decision] || decision; }
+
+function decisionBadgeHtml(record) {
+    return '<span class="pt-decision pt-decision-' + decCls(record.decision) + '" id="pt-decision">' + EC.escapeHtml(decisionLabel(record.decision)) + '</span>';
 }
 
 // An expert Exclude taken over against the derivation rule (ADR-042 decision 3) showed
@@ -5165,10 +5555,18 @@ function expertAdoptedExclusion(record) {
 
 function verdictLineHtml(record) {
     return '<p class="pt-verdict" id="pt-verdict">Ausgeschlossen durch Expert:innen, Kategorien ergäben ' +
-        EC.escapeHtml(deriveDecision(record.categories || {})) + '</p>';
+        EC.escapeHtml(decisionLabel(deriveDecision(record.categories || {}))) + '</p>';
 }
 
 let verdictEditOpenFor = null; // paper id whose disclosure the reviewer opened, kept across re-renders
+
+// Every assigned category is taken over from the expert decision and none has a passage.
+function expertWithoutPins(record) {
+    const set = ALL_CATS.filter(function(c) { return catLevel((record.categories || {})[c]) > 0; });
+    return set.length > 0 && set.every(function(c) {
+        return (record.evidence_basis || {})[c] === 'expert_assessment' && !((record.evidence || {})[c] || []).length;
+    });
+}
 
 // One row per pin; categories without a pin are summarised in one line each for the
 // expert judgement taken over without a passage and for a missing Paper Beleg.
@@ -5210,18 +5608,16 @@ function evidenceRowsHtml(record, editable) {
                     '<span class="chip-dot" aria-hidden="true"></span><span class="chip-label">' + EC.escapeHtml(CAT_LABELS[c]) + '</span></span>';
             }).join('') + '</span></li>');
     };
-    if (!rows.length && expertOnly.length && !missing.length) {
-        rows.push('<li class="pt-evid-summary is-basis"><span class="pt-evid-label">Alle Kategorien ohne Textbeleg (Expert:innen-Urteil)</span></li>');
-    } else {
-        summary(expertOnly, 'is-basis', 'Expert:innen-Urteil, ohne Textbeleg');
-    }
-    summary(formalOnly, 'is-basis', 'Formaler Ausschluss, ohne Textbeleg');
+    // Where this holds for every category, the sign beside the provenance line says it.
+    if (!expertWithoutPins(record)) summary(expertOnly, 'is-basis', 'Expert:innen-Urteil, ohne Textbeleg');
+    // an exclusion needs no passage, which the standalone page does not have to state
+    if (!project) summary(formalOnly, 'is-basis', 'Formaler Ausschluss, ohne Textbeleg');
     if (!editable) {
         if (record.actor === 'agent') summary(missing, 'is-missing', 'Paper-Beleg fehlt');
         else summary(missing, 'is-basis', 'Ohne Textbeleg');
     }
     if (!rows.length) return '';
-    return '<section class="pt-evid" aria-labelledby="pt-evid-title"><h3 class="pt-sub-head" id="pt-evid-title">Belege</h3><ul class="pt-evid-list">' + rows.join('') + '</ul></section>';
+    return '<section class="pt-evid" aria-labelledby="pt-evid-title"><h2 class="pt-sub-head" id="pt-evid-title">Belege</h2><ul class="pt-evid-list">' + rows.join('') + '</ul></section>';
 }
 
 // Test seam kept under its former name.
@@ -5245,20 +5641,86 @@ function referenceProposalsHtml(p, subject) {
     };
     let h = '<section class="pt-references" id="pt-references" aria-label="Referenzen">';
     h += '<p class="pt-ref pt-ref-expert"><span class="pt-ref-label">Expert:innen-Entscheidung</span> <strong class="pt-dec-' +
-        decCls(expert.decision) + '">' + EC.escapeHtml(expert.decision) + '</strong>' + dots(expert.categories) + '</p>';
+        decCls(expert.decision) + '">' + EC.escapeHtml(decisionLabel(expert.decision)) + '</strong>' + dots(expert.categories) + '</p>';
     return h + '</section>';
 }
 
-// Lesen lists only the categories the record assigns; Bearbeiten offers all ten toggles.
-function dimHtml(label, keys, cats, editable, basis, unbelegt) {
-    const headId = 'pt-dim-' + (project ? (keys === TECH_CATS ? 'object' : 'perspective') : label.toLowerCase());
-    const shown = editable ? keys : keys.filter(function(c) { return catLevel(cats[c]) > 0; });
-    return '<div class="pt-dim"><h3 class="pt-sub-head" id="' + headId + '">' + EC.escapeHtml(label) + '</h3><div class="category-chips" role="group" aria-labelledby="' + headId + '">' +
-        (shown.length ? shown.map(function(c) {
-            return categoryChipHtml(c, cats[c], { disabled: !editable, expertBasis: !!(basis && basis[c] === 'expert_assessment'),
-                unbelegt: !!(unbelegt && unbelegt.indexOf(c) !== -1), inlineDefinition: editable });
-        }).join('') : '<span class="pt-dim-none">keine</span>') +
-        '</div></div>';
+// One row per category: the own judgement as a toggle, beside it one column per other
+// reviewer. Lesen lists only the categories somebody assigned.
+function judgementTableHtml(p, record, editable, unbelegt) {
+    const peers = shownPeerKeys(p).map(function(key) { return Object.assign({ key: key }, peerTracks[key], { record: peerTracks[key].records[p.id] }); });
+    const cats = record ? record.categories || {} : {}, basis = record ? record.evidence_basis || {} : {};
+    // an untouched own column is no judgement yet, so it differs from nobody
+    const decided = record && !(editable && !work.dirty && paperSubject(p).kind === 'empty');
+    const levels = function(c) { return (decided ? [catLevel(cats[c])] : []).concat(peers.map(function(peer) { return judgedLevel(peer.record, c, peer); })); };
+    const span = 1 + peers.length;
+    const head = function(text, id) { return '<tr><th class="pt-sub-head" scope="rowgroup" colspan="' + span + '"' + (id ? ' id="' + id + '"' : '') + '>' + EC.escapeHtml(text) + '</th></tr>'; };
+    let h = '<div class="pt-judgements-scroll"><table class="pt-judgements' + (record || editable ? '' : ' is-others') + '" id="pt-judgements" tabindex="-1" aria-label="Bewertung">';
+    if (peers.length) h += '<thead><tr><th scope="col">' + (record || editable ? 'Ich' : '<span class="pt-sr-only">Kategorie</span>') + '</th>' + peers.map(function(peer) {
+        const date = dateLabel(peer.record.ts);
+        return '<th scope="col"' + (date ? ' title="Gespeichert ' + EC.escapeHtml(date) + '"' : '') + '>' + EC.escapeHtml(peer.label) + '</th>';
+    }).join('') + '</tr></thead>';
+    CAT_GROUPS.forEach(function(group, i) {
+        const label = groupLabels[i] || group.key;
+        const shown = editable ? group.cats : group.cats.filter(function(c) { return levels(c).some(Boolean); });
+        h += '<tbody class="pt-dim">' + head(label, 'pt-dim-' + group.key) + (shown.length ? shown.map(function(c) {
+            const all = levels(c);
+            return '<tr' + (peers.length && levelsDiffer(all) ? ' class="is-different"' : '') + '><th scope="row">' +
+                categoryChipHtml(c, cats[c], { disabled: !editable, expertBasis: basis[c] === 'expert_assessment', unbelegt: unbelegt.indexOf(c) !== -1, inlineDefinition: editable }) +
+                '</th>' + peers.map(function(peer) { return '<td>' + peerLevelHtml(peer, c) + '</td>'; }).join('') + '</tr>';
+        }).join('') : '<tr><td class="pt-dim-none" colspan="' + span + '">keine</td></tr>') + (editable && project ? '<tr><td colspan="' + span + '">' + newCategoryHtml(group, label) + '</td></tr>' : '') + '</tbody>';
+    });
+    h += '<tbody class="pt-outcome-rows"><tr' + (decided && peers.some(function(peer) { return peer.record.decision !== record.decision; }) ||
+            peers.some(function(peer) { return peer.record.decision !== peers[0].record.decision; }) ? ' class="is-different"' : '') +
+        '><th scope="row"><span class="pt-own-outcome"><span>Entscheidung</span>' + (decided ? decisionBadgeHtml(record) : '') + '</span></th>' +
+        peers.map(function(peer) { return '<td>' + EC.escapeHtml(decisionLabel(peer.record.decision)) + '</td>'; }).join('') + '</tr>';
+    if (peers.some(function(peer) { return peer.record.decision === 'Exclude' && peer.record.reason; }))
+        h += '<tr' + (new Set((decided ? [record] : []).concat(peers.map(function(peer) { return peer.record; })).filter(function(r) {
+            return r.decision === 'Exclude' && r.reason; }).map(function(r) { return r.reason; })).size > 1 ? ' class="is-different"' : '') +
+            '><th scope="row">Ausschlussgrund</th>' + peers.map(function(peer) {
+            return '<td>' + (peer.record.decision === 'Exclude' && peer.record.reason ? EC.escapeHtml(reasonLabel(peer.record.reason)) : '') + '</td>';
+        }).join('') + '</tr>';
+    return h + '</tbody></table></div>' + peers.map(peerNotesHtml).join('');
+}
+
+// The judgement of another reviewer on one category leads to its passage, or says that there is none.
+function peerLevelHtml(peer, c) {
+    const level = judgedLevel(peer.record, c, peer);
+    if (level === null) return '<span title="Diese Kategorie gab es in dieser Bewertung nicht.">–<span class="pt-sr-only"> Kategorie nicht vorhanden</span></span>';
+    const pins = [];
+    ((peer.record.evidence || {})[c] || []).forEach(function(ev, index) {
+        if (isPaperEvidence(ev)) pins.push({ ref: 'peer-' + peer.key + ':' + c + ':' + index, text: ev.snippet || ev.term || '' });
+    });
+    const state = level ? '<span class="pt-peer-level" data-level="' + level + '" style="--chip-color:' + EC.escapeHtml(CAT_COLOR[c] || '') + '">' + CAT_STATE[level] + '</span>' : CAT_STATE[level];
+    if (!pins.length) return state + (level ? '<small>ohne Stelle</small>' : '');
+    return '<button type="button" class="pt-peer-pin" data-evidence="' + EC.escapeHtml(pins[0].ref) + '" title="' +
+        EC.escapeHtml(pins.map(function(pin) { return '„' + pin.text + '“'; }).join('\n')) + '">' + state +
+        '<span class="pt-sr-only">, zur Textstelle</span></button>';
+}
+
+// What another assessment holds beyond the rows: a justification and categories unknown here.
+function peerNotesHtml(peer) {
+    const r = peer.record;
+    let h = '';
+    if (r.override && r.override_reason) h += '<p class="pt-peer-note">Begründung von ' + EC.escapeHtml(peer.label) + ': ' + EC.escapeHtml(r.override_reason) + '</p>';
+    const foreign = Object.keys(r.categories || {}).filter(function(c) { return !CAT_LABELS[c] && catLevel(r.categories[c]); });
+    if (project && foreign.length) h += '<p class="pt-peer-note">Eigene Kategorien von ' + EC.escapeHtml(peer.label) + ': ' +
+        EC.escapeHtml(foreign.map(function(c) { return peerCodeLabel(peer.key, c); }).join(', ')) + '</p>';
+    return h;
+}
+
+function newCategoryHtml(group, label) {
+    return '<details class="pt-new-code"><summary>+ Kategorie</summary><form class="pt-code-form" data-group="' + EC.escapeHtml(group.key) + '">' +
+        '<input name="label" aria-label="Neue Kategorie in ' + EC.escapeHtml(label) + '" required maxlength="55" placeholder="Neue Kategorie">' +
+        '<button class="pt-btn pt-btn-sm" type="submit">Hinzufügen</button></form></details>';
+}
+
+function othersPendingHtml(p) {
+    const count = !canEdit() || isCaptured(p) ? 0 : peerKeysFor(p).length + (machineComparison(p) ? 1 : 0);
+    if (!count) return '';
+    const button = function(text) { return '<button type="button" class="pt-link-btn" id="pt-show-peers">' + text + '</button>'; };
+    return '<p class="pt-others-pending">' + (othersRequested ? button('Andere Bewertungen bis zum Speichern ausblenden')
+        : (count === 1 ? 'Eine andere Bewertung erscheint' : count + ' andere Bewertungen erscheinen') + ' nach dem Speichern. ' + button('Jetzt zeigen')) + '</p>';
 }
 
 // The codebook text of one category, verbatim from category_schema.json: the definition
@@ -5272,13 +5734,17 @@ function categoryDefinitionHtml(cat) {
             negative.map(function(example) { return EC.escapeHtml(example); }).join('; ') + '</p>' : '');
 }
 
+let pointerDown = false;
+document.addEventListener('pointerdown', function() { pointerDown = true; }, true);
+['pointerup', 'pointercancel'].forEach(function(type) { document.addEventListener(type, function() { pointerDown = false; }, true); });
+
 function bindCategoryDefinitions(col) {
     const panel = col.querySelector('#pt-cat-def');
     if (!panel) return;
     let hovered = null;
     const show = function() {
         const focused = document.activeElement && col.contains(document.activeElement) &&
-            document.activeElement.matches('.pt-dim .category-chip') ? document.activeElement : null;
+            document.activeElement !== quietChip && document.activeElement.matches('.pt-dim .category-chip') ? document.activeElement : null;
         const chip = hovered || focused;
         if (!chip) { panel.hidden = true; panel.removeAttribute('data-cat'); return; }
         if (panel.getAttribute('data-cat') !== chip.dataset.cat) {
@@ -5292,7 +5758,12 @@ function bindCategoryDefinitions(col) {
         chip.addEventListener('mouseleave', function() { if (hovered === chip) hovered = null; show(); });
         chip.addEventListener('focus', show);
         // the blur fires before the next element takes focus
-        chip.addEventListener('blur', function() { window.setTimeout(show, 0); });
+        // while the mouse is down the panel stays, since its end would move the control being clicked
+        chip.addEventListener('blur', function() {
+            quietChip = null;
+            if (pointerDown) document.addEventListener('pointerup', function() { window.setTimeout(show, 0); }, { once: true });
+            else window.setTimeout(show, 0);
+        });
     });
     show();
 }
@@ -5315,7 +5786,7 @@ function reasonChipsHtml(record, editable) {
     const reasons = EXCLUSION_REASONS.filter(function(r) {
         return r !== EXPERT_EXCLUSION_REASON || offerExpert || record.reason === r;
     });
-    return '<div class="pt-reason-block" id="pt-reason-block"><h3 class="pt-sub-head" id="pt-reason-title">Ausschlussgrund</h3>' +
+    return '<div class="pt-reason-block" id="pt-reason-block"><p class="pt-sub-head" id="pt-reason-title">Ausschlussgrund</p>' +
         '<div class="pt-reason-chips" role="group" aria-labelledby="pt-reason-title">' + reasons.filter(function(r) {
             return editable || record.reason === r;
         }).map(function(r) {
@@ -5325,12 +5796,27 @@ function reasonChipsHtml(record, editable) {
         }).join('') + '</div></div>';
 }
 
+// The rule in the words of this article, since the decision is derived and not clicked.
+function decisionWhyHtml(record, untouched) {
+    const each = CAT_GROUPS.length > 1 ? 'in jeder Gruppe ' : '';
+    let text;
+    if (untouched) text = 'Einschluss, wenn ' + each + 'mindestens eine Kategorie zutrifft.';
+    else if (record.override) text = 'Aus den Kategorien ergäbe sich ' + decisionLabel(deriveDecision(record.categories || {})) + '.';
+    else {
+        const least = Math.min.apply(null, CAT_GROUPS.map(function(group) { return dimLevel(group.cats, record.categories || {}); }));
+        const names = CAT_GROUPS.map(function(group, i) { return dimLevel(group.cats, record.categories || {}) === least ? groupLabels[i] || group.key : ''; }).filter(Boolean);
+        text = (least === 2 ? each + 'trifft eine Kategorie zu' : 'in ' + names.join(' und ') + (least ? ' trifft nur teilweise etwas zu' : ' trifft nichts zu')) + '.';
+        text = text.charAt(0).toUpperCase() + text.slice(1);
+    }
+    return '<p class="pt-why' + (record.override ? ' pt-derived' : '') + '">' + EC.escapeHtml(text) + '</p>';
+}
+
 function overrideHtml(record, editable) {
     if (!editable && !record.override) return '';
     const derived = deriveDecision(record.categories || {});
     let h = '<div class="pt-override-row"><label class="pt-override"><span class="pt-switch"><input type="checkbox" id="pt-override"' +
         (record.override ? ' checked' : '') + (editable ? '' : ' disabled') + '><span class="pt-switch-track"></span></span> ' +
-        (derived === 'Include' ? 'Abweichend ausschließen' : 'Abweichend einschließen') + '</label></div>';
+        (derived === 'Include' ? 'Trotzdem ausschließen' : 'Trotzdem einschließen') + '</label></div>';
     if (record.override && record.decision === 'Include') {
         h += '<label class="pt-override-block" for="pt-override-reason"><span class="pt-sub-head">Begründung</span>' +
             '<textarea id="pt-override-reason" class="pt-override-input" rows="2" placeholder="Warum abweichend?"' + (editable ? '' : ' readonly') + '>' +
@@ -5355,9 +5841,9 @@ function railHtml(p) {
     if (railStep === 'analysis' && analysisStepOffered()) return analysisStepHtml(p, subject);
     const editable = railEditable(p, subject);
     const record = editable ? workingDecisionRecord() : (subject.record || null);
-    let h = '<div class="pt-rail-head"><h2 class="pt-rail-title">Bewertung</h2>';
-    // an untouched empty draft has no decision yet, only the provenance line says so
-    if (record && !(subject.kind === 'empty' && !work.dirty)) h += decisionBadgeHtml(record, subject.kind === 'own' || (editable && work.dirty));
+    // an untouched empty draft has no decision yet
+    const untouched = subject.kind === 'empty' && !work.dirty;
+    let h = '<div class="pt-rail-head"><h2 class="pt-rail-title">' + (editable || record || !peerKeysFor(p).length ? 'Bewertung' : 'Andere Bewertungen') + '</h2>';
     const draft = drafts[draftKey(p.id)];
     let provenance = provenanceLine(p, subject);
     // in Bearbeiten the mark beside the decision states the unsaved draft; the line keeps
@@ -5374,24 +5860,17 @@ function railHtml(p) {
     h += '</div>';
     const verdict = expertAdoptedExclusion(record);
     if (verdict) h += verdictLineHtml(record);
-    if (provenance) h += '<p class="pt-provenance" id="pt-provenance">' + EC.escapeHtml(provenance) + '</p>';
+    if (provenance) h += '<div class="pt-provenance-row"><p class="pt-provenance" id="pt-provenance">' + EC.escapeHtml(provenance) + '</p>' +
+        (record && expertWithoutPins(record) ? '<details class="pt-help pt-help--float"><summary aria-label="Grundlage der Kategorien" title="Grundlage der Kategorien">i</summary>' +
+            '<p>Expert:innen-Urteil, ohne Textbeleg. Zu keiner Kategorie ist eine Textstelle markiert.</p></details>' : '') + '</div>';
     h += textBasisHtml(subject, editable, record);
     h += '<div class="pt-rail-body">';
-    const cats = record ? (record.categories || {}) : {};
-    const basis = record ? (record.evidence_basis || {}) : {};
-    // without a record, Lesen has no assignment to list
-    if (editable || (record && !(subject.kind === 'empty' && !work.dirty))) {
+    if (editable || (record && !untouched) || peerKeysFor(p).length) {
         // while editing in an agent session, a set category without its Paper Beleg is marked at the toggle itself
         const unbelegt = editable && record && pinsRequiredForRecord(record, !!(work && work.derivedFromExpert))
-            ? paperEvidenceMissing(cats, record.evidence, basis) : [];
-        h += dimHtml(groupLabels[0], TECH_CATS, cats, editable, basis, unbelegt);
-        h += dimHtml(groupLabels[1], SOCIAL_CATS, cats, editable, basis, unbelegt);
+            ? paperEvidenceMissing(record.categories || {}, record.evidence, record.evidence_basis || {}) : [];
+        h += judgementTableHtml(p, untouched && !editable ? null : record, editable, unbelegt);
     }
-    if (editable && project) h += '<details class="pt-new-code"><summary>Code ergänzen</summary>' +
-        '<form id="pt-code-form"><input name="label" aria-label="Neuer Code" required maxlength="55" placeholder="Neuer Code">' +
-        '<select aria-label="Gruppe" name="group"><option value="object">' + EC.escapeHtml(groupLabels[0]) +
-        '</option><option value="perspective">' + EC.escapeHtml(groupLabels[1]) + '</option></select>' +
-        '<button class="pt-btn" type="submit">Hinzufügen</button></form></details>';
     if (editable) h += '<div class="pt-cat-def" id="pt-cat-def" role="note" hidden></div>';
     if (record && verdict) {
         if (editable) h += '<details class="pt-verdict-edit" id="pt-verdict-edit"' + (verdictEditOpenFor === p.id ? ' open' : '') +
@@ -5399,13 +5878,14 @@ function railHtml(p) {
         h += evidenceRowsHtml(record, editable);
         h += analysisEntryHtml(record, editable);
     } else if (record) {
+        h += decisionWhyHtml(record, untouched);
         h += overrideHtml(record, editable);
         if (record.decision === 'Exclude') h += reasonChipsHtml(record, editable);
         h += evidenceRowsHtml(record, editable);
         h += analysisEntryHtml(record, editable);
     }
     h += referenceProposalsHtml(p, subject);
-    h += peerReviewsHtml(p);
+    h += othersPendingHtml(p);
     if (subject.kind === 'own' && isGovernedRecord(subject.record) && (runActor === 'agent' || acceptanceMode)) h += provenanceHtml(subject.record);
     h += '</div>';
     h += dockHtml(p, subject, editable);
@@ -5415,53 +5895,49 @@ function railHtml(p) {
 // The saved records of the other reviewers for this paper, as loaded at startup. The
 // own Kürzel is left out because its record is the subject of the panel above.
 function peerKeysFor(p) {
+    // in the order of the assignment, since the files arrive in any order
+    const rank = function(key) { return assignment ? assignment.reviewers.findIndex(function(r) { return r.key === key; }) : 0; };
     return Object.keys(peerTracks).filter(function(key) {
         return key !== state.reviewer && peerTracks[key].records[p.id];
-    });
+    }).sort(function(a, b) { return rank(a) - rank(b); });
 }
 
-function peerReviewsHtml(p) {
-    const peers = peerKeysFor(p);
-    if (!peers.length) return '';
-    let h = '<section class="pt-peers" aria-labelledby="pt-peers-head"><h3 class="pt-sub-head" id="pt-peers-head">Andere Bewertungen</h3>';
-    peers.forEach(function(key) {
-        const r = peerTracks[key].records[p.id];
-        const cats = r.categories || {};
-        const set = ALL_CATS.filter(function(c) { return catLevel(cats[c]) > 0; });
-        const date = dateLabel(r.ts);
-        h += '<div class="pt-peer"><p class="pt-peer-head"><span class="pt-peer-name">' + EC.escapeHtml(peerTracks[key].label) + '</span>' +
-            '<span class="pt-decision pt-decision-' + decCls(r.decision) + '">' + EC.escapeHtml(r.decision) + '</span>' +
-            (date ? '<span class="pt-peer-date">' + EC.escapeHtml(date) + '</span>' : '') + '</p>';
-        h += '<div class="category-chips">' + (set.length ? set.map(function(c) {
-            return categoryChipHtml(c, cats[c], { disabled: true, compact: true });
-        }).join('') : '<span class="pt-dim-none">keine Kategorien</span>') + '</div>';
-        if (r.decision === 'Exclude' && r.reason) h += '<p class="pt-peer-note">Ausschlussgrund: ' + EC.escapeHtml(reasonLabel(r.reason)) + '</p>';
-        if (r.override && r.override_reason) h += '<p class="pt-peer-note">Begründung: ' + EC.escapeHtml(r.override_reason) + '</p>';
-        const pins = [];
-        Object.keys(r.evidence || {}).forEach(function(c) {
-            (r.evidence[c] || []).forEach(function(ev, index) {
-                if (!isPaperEvidence(ev)) return;
-                pins.push('<li><button type="button" class="pt-peer-pin" data-evidence="peer-' +
-                    EC.escapeHtml(key + ':' + c + ':' + index) + '"><span class="pt-peer-cat">' +
-                    EC.escapeHtml(CAT_LABELS[c] || c) + ':</span> „' +
-                    EC.escapeHtml(ev.snippet || ev.term || '') + '“</button></li>');
-            });
-        });
-        if (pins.length) h += '<ul class="pt-peer-pins">' + pins.join('') + '</ul>';
-        h += '</div>';
-    });
-    return h + '</section>';
+// Where the next button leads: an open paper of the visible list, else a disputed one.
+function nextKind() {
+    const others = visibleRows().filter(function(row) { return row.index !== state.index; });
+    if (acceptanceMode || state.statusFilter !== 'uneinig' && others.some(function(row) { return !isDone(row.paper); })) return 'offen';
+    return others.some(function(row) { return isDisputed(row.paper); }) ? 'uneinig' : '';
+}
+
+function nextButtonHtml() {
+    const kind = nextKind();
+    return kind ? '<button type="button" class="pt-next-btn" id="pt-next" data-next="' + kind + '">' +
+        (acceptanceMode ? 'Anderer Abnahmefall' : (kind === 'offen' ? 'Nächstes offen' : 'Nächste Uneinigkeit')) + ' &rarr;</button>' : '';
+}
+
+function bindNextButton() {
+    const button = document.getElementById('pt-next');
+    if (button) button.addEventListener('click', function() { gotoNext(button.dataset.next); });
+}
+
+// The list filters decide what comes next, so the button follows them.
+function refreshNextButton() {
+    const slot = document.getElementById('pt-next-slot');
+    if (!slot) return;
+    slot.innerHTML = nextButtonHtml();
+    bindNextButton();
 }
 
 function dockHtml(p, subject, editable) {
     let h = '<div class="pt-action-dock">';
     const saving = canEdit() && !acceptanceMode;
+    // discarding stands in the line above, so saving keeps its place
+    h += '<div class="pt-dock-note">';
     if (saving) h += '<p class="pt-actions-hint" id="pt-actions-hint">' + EC.escapeHtml(dockHintText(p)) + '</p>';
-    h += '<div class="pt-actions">';
     if (editable && work.dirty) h += '<button type="button" class="pt-link-btn" id="pt-discard" aria-label="Änderungen verwerfen" title="Änderungen verwerfen">Verwerfen</button>';
-    h += '<span class="pt-spacer"></span>';
+    h += '</div><div class="pt-actions"><span class="pt-spacer"></span>';
     if (saving) h += saveButtonHtml(p);
-    h += '<button type="button" class="pt-next-btn" id="pt-next">' + (acceptanceMode ? 'Anderer Abnahmefall' : 'Nächstes offen') + ' &rarr;</button></div>';
+    h += '<span id="pt-next-slot">' + nextButtonHtml() + '</span></div>';
     return h + '</div>';
 }
 
@@ -5499,8 +5975,8 @@ function analysisPanelHtml(dec, readOnly) {
                 '</span> <span class="pt-an-fixed">' + EC.escapeHtml(anValueLabel(f, fv.AN_Coding_Basis) || 'keine lesbare Textquelle') + '</span></div>';
             return;
         }
-        const effective = f.name === 'AN_Harm_Types' && fv.AN_Coding_Basis === 'Fulltext'
-            ? Object.assign({}, f, { optional: false, hint: harmTypesHint(a) }) : f;
+        const effective = FULLTEXT_FIELDS.indexOf(f.name) !== -1 && fv.AN_Coding_Basis === 'Fulltext'
+            ? Object.assign({}, f, { optional: false, hint: fulltextHint(f.name, a) }) : f;
         h += anFieldHtml(effective, fv[f.name], !!uv[f.name], !!readOnly);
     });
     const expectedBasis = expectedCodingBasis(dec.text_source);
@@ -5550,7 +6026,7 @@ function focusKey(el) {
     if (el.dataset.status) return '.pt-nav [data-status="' + el.dataset.status + '"]';
     if (el.classList.contains('pt-nav-item')) return '.pt-nav-item[data-i="' + el.dataset.i + '"]';
     if (el.dataset.anFree) return '[data-an-free="' + el.dataset.anFree + '"]';
-    if (el.name && el.closest('#pt-code-form')) return '#pt-code-form [name="' + el.name + '"]';
+    if (el.name && el.closest('.pt-code-form')) return '.pt-code-form[data-group="' + el.closest('.pt-code-form').dataset.group + '"] [name="' + el.name + '"]';
     if (el.dataset.anUndec) return '[data-an-undec="' + el.dataset.anUndec + '"]';
     if (el.dataset.anField && el.dataset.anValue) return '[data-an-field="' + el.dataset.anField + '"][data-an-value="' + el.dataset.anValue + '"]';
     if (el.dataset.reason) return '[data-reason="' + el.dataset.reason + '"]';
@@ -5562,8 +6038,10 @@ function refreshAssess() {
     const col = document.getElementById('pt-assess-col');
     if (!col) return;
     const p = papers[state.index];
+    const table = col.querySelector('.pt-judgements-scroll'), left = table ? table.scrollLeft : 0;
     keepInput(function() {
         col.innerHTML = railHtml(p);
+        if (left && col.querySelector('.pt-judgements-scroll')) col.querySelector('.pt-judgements-scroll').scrollLeft = left;
         bindAssess(p);
         refreshAnnotations();
         refreshSaveGate();
@@ -5743,49 +6221,81 @@ function attachScreening(p) {
     // text-selection pinning in the reading column
     const doc = document.getElementById('pt-doc');
     if (canEdit() && doc) {
-        doc.addEventListener('mouseup', function() {
+        // a passage dragged beyond the text ends where the text ends
+        doc.addEventListener('mousedown', function() {
+            document.addEventListener('mouseup', function(e) { if (!doc.contains(e.target)) choosePassage(); }, { once: true });
+        });
+        doc.addEventListener('mouseup', choosePassage);
+        function choosePassage() {
             if (!railEditable(p, paperSubject(p))) return;
             const sel = window.getSelection ? window.getSelection() : null;
             if (!sel || sel.isCollapsed) return;
-            const range = sel.rangeCount ? sel.getRangeAt(0) : null;
+            const selected = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+            if (selected && doc.contains(selected.startContainer) !== doc.contains(selected.endContainer)) {
+                // where one paragraph is the limit, it is the one in which the passage lies
+                const inside = doc.contains(selected.startContainer) ? selected.startContainer : selected.endContainer;
+                const edge = project ? (inside.nodeType === 3 ? inside.parentElement : inside).closest(TEXT_BLOCK) : doc;
+                if (inside === selected.startContainer) selected.setEnd(edge, edge.childNodes.length);
+                else selected.setStart(edge, 0);
+            }
+            const range = selected && doc.contains(selected.startContainer) && doc.contains(selected.endContainer) ? wholeWordRange(selected) : selected;
             const text = range ? range.toString().trim() : '';
-            if (text.length < 2 || text.length > 400) {
-                if (text.length > 400) {
-                    const bar = document.getElementById('pt-annotations');
-                    bar.hidden = false;
-                    bar.querySelector('[aria-live]').textContent = 'Bitte höchstens 400 Zeichen markieren.';
-                }
+            if (text.length < 2) return;
+            const block = function(node) { return (node.nodeType === 3 ? node.parentElement : node).closest(TEXT_BLOCK); };
+            // the exchange with a vault quotes from one paragraph, so the standalone page stores nothing longer
+            const problem = text.length > 400 ? 'Bitte höchstens 400 Zeichen markieren.' :
+                project && block(range.startContainer) !== block(range.endContainer) ? 'Bitte nur innerhalb eines Absatzes markieren.' : '';
+            if (problem) {
+                const bar = document.getElementById('pt-annotations');
+                bar.hidden = false;
+                bar.querySelector('[aria-live]').textContent = problem;
                 return;
             }
+            const refused = document.querySelector('#pt-annotations [aria-live]');
+            if (refused && /^Bitte /.test(refused.textContent)) refused.textContent = '';
+            // the marked passage on screen is the one that will be stored
+            sel.removeAllRanges();
+            sel.addRange(range);
             openPinMenu(text.slice(0, 80), text, range);
-        });
+        }
     }
 
     bindAssess(p);
 }
 
 function bindAssess(p) {
-    const form = document.getElementById('pt-code-form');
-    // the message of a refused code would otherwise block the next attempt
-    if (form) form.noValidate = true;
-    if (project && form) form.onsubmit = function(e) {
-        e.preventDefault();
-        const problem = EC.addCode(form.elements.label.value.trim(), form.elements.group.value);
-        applyCategorySchema();
-        if (!problem) { renderScreening(); return; }
-        // the attempt may have taken over codes of another window
-        refreshCorpusList();
-        refreshAssess();
-        const input = document.getElementById('pt-code-form').elements.label;
-        input.setCustomValidity(problem);
-        input.reportValidity();
-        input.oninput = () => input.setCustomValidity('');
-    };
+    document.querySelectorAll('.pt-code-form').forEach(function(form) {
+        // the message of a refused category would otherwise block the next attempt
+        form.noValidate = true;
+        form.onsubmit = function(e) {
+            e.preventDefault();
+            const problem = EC.addCode(form.elements.label.value.trim(), form.dataset.group);
+            applyCategorySchema();
+            if (!problem) {
+                const label = form.elements.label.value.trim();
+                renderScreening();
+                focusCategory(ALL_CATS.find(function(c) { return CAT_LABELS[c] === label; }));
+                return;
+            }
+            // the attempt may have taken over categories of another window
+            refreshCorpusList();
+            refreshAssess();
+            const input = document.querySelector('.pt-code-form[data-group="' + form.dataset.group + '"]').elements.label;
+            input.setCustomValidity(problem);
+            input.reportValidity();
+            input.oninput = () => input.setCustomValidity('');
+        };
+    });
     const col = document.getElementById('pt-assess-col'); if (!col) return;
     const subject = paperSubject(p);
     const editable = railEditable(p, subject);
-    const nx = col.querySelector('#pt-next');
-    if (nx) nx.addEventListener('click', gotoNextOpen);
+    bindNextButton();
+    const showOthers = col.querySelector('#pt-show-peers');
+    if (showOthers) showOthers.addEventListener('click', function() {
+        othersRequested = !othersRequested;
+        refreshCorpusList(); refreshAssess();
+        document.getElementById('pt-judgements').focus();
+    });
     const openAnalysis = col.querySelector('#pt-open-analysis');
     if (openAnalysis) openAnalysis.addEventListener('click', function() {
         railStep = 'analysis'; refreshAssess();
@@ -5802,7 +6312,7 @@ function bindAssess(p) {
     if (verdictEdit) verdictEdit.addEventListener('toggle', function() { verdictEditOpenFor = verdictEdit.open ? p.id : null; });
     attachAnalysisStep(col);
     const discard = col.querySelector('#pt-discard');
-    if (discard) discard.addEventListener('click', function() { discardDraft(p); announce('Änderungen verworfen.'); });
+    if (discard) discard.addEventListener('click', function() { discardDraft(p); document.getElementById('pt-judgements').focus({ preventScroll: true }); announce('Änderungen verworfen.'); });
 
     col.querySelectorAll('.pt-dim .category-chip').forEach(function(btn) {
         btn.addEventListener('click', function() {
@@ -5847,7 +6357,7 @@ function syncDockHint(p) {
 function focusFirstGap() {
     const target = document.querySelector('#pt-assess-col .pt-chip-unbelegt') ||
         (document.getElementById('pt-actions-hint') && /Ausschlussgrund/.test(document.getElementById('pt-actions-hint').textContent)
-            ? document.querySelector('#pt-assess-col .pt-reason-chip') : null);
+            ? document.querySelector('#pt-assess-col .pt-reason-chip') : document.querySelector('#pt-assess-col #pt-override-reason'));
     if (!target) return;
     target.focus();
     target.classList.remove('pt-gap-flash');
@@ -5971,17 +6481,22 @@ function commit() {
     if (!recordRequirements(nextRecord).ok) { refreshAssess(); return false; }
     if (runActor === 'human' && !trialMode && !acceptanceMode)
         attachHumanContract(nextRecord, p, !!work.derivedFromExpert);
+    const reveals = !othersShown(p) && (peerKeysFor(p).length > 0 || !!machineComparison(p));
     curDec()[p.id] = nextRecord;
     delete drafts[draftKey(p.id)];
     save(p.id);
     corpusQuery = '';
-    gotoNextOpen();
+    // the assessments of others appear with this save, so the article stays for the comparison
+    if (reveals) { renderScreening(); document.getElementById('pt-judgements').focus(); }
+    else gotoNextOpen();
     return true;
 }
 
 // "Nächstes offen" follows the visible list: the next paper after the current one
 // that is not yet captured, wrapping around once. With nothing open it stays.
-function gotoNextOpen() {
+function gotoNextOpen() { gotoNext('offen'); }
+
+function gotoNext(kind) {
     focusReadingOnRender = true;
     const rows = visibleRows();
     if (acceptanceMode) {
@@ -6001,7 +6516,7 @@ function gotoNextOpen() {
     }
     for (let k = 1; k <= rows.length; k++) {
         const row = rows[(at + k + rows.length) % rows.length];
-        if (row && row.index !== state.index && !isDone(row.paper)) {
+        if (row && row.index !== state.index && (kind === 'uneinig' ? isDisputed(row.paper) : !isDone(row.paper))) {
             state.index = row.index;
             renderScreening();
             return;
@@ -6109,7 +6624,7 @@ function closePinMenu() {
 }
 
 // Disclosure text for the report utilities (operator function, no editor surface).
-function disc(f) { return (state.disclosure[f] != null) ? state.disclosure[f] : (MODEL_DEFAULT[f] || ''); }
+function disc(f) { return (state.disclosure[f] != null) ? state.disclosure[f] : ((HOST.disclosure || {})[f] || ''); }
 
 function disclosureMarkdown() {
     let n = papers.filter(function(p) { return aiProposal(p); }).length;
@@ -6172,7 +6687,7 @@ let changingKey = false;
 // What each side of a conflict holds, so the choice is not taken blind.
 function conflictSideLabel(record) {
     if (!record || !record.decision) return '';
-    const parts = [record.decision];
+    const parts = [decisionLabel(record.decision)];
     if (record.decision === 'Exclude' && record.reason) parts.push(reasonLabel(record.reason));
     return ': ' + EC.escapeHtml(parts.join(', '));
 }
@@ -6182,16 +6697,16 @@ function localVersionLabel(entry, other) {
     const version = entry.draft || entry.record, rival = other.draft || other.record || {};
     if (!holdsWork(entry)) return ': Bewertung entfernt';
     const level = function(v, c) { return catLevel((v.cats || v.categories || {})[c]); };
-    const state = [entry.draft ? 'Entwurf' : version.decision], only = [];
+    const state = [entry.draft ? (entry.record ? 'gespeichert ' + decisionLabel(entry.record.decision) + ', darüber ein Entwurf' : 'Entwurf') : decisionLabel(version.decision)], only = [];
     if (version.reason) state.push(reasonLabel(version.reason));
     const why = version.overrideReason || version.override_reason;
     if (version.override) state.push('abweichend eingeschlossen' + (why ? ' „' + String(why).slice(0, 60) + '“' : ''));
     ALL_CATS.forEach(function(c) {
         const has = level(version, c);
         if (has !== level(rival, c)) state.push(CAT_LABELS[c] + ' ' + ['nein', 'teilweise', 'ja'][has]);
-        const known = ((rival.evidence || {})[c] || []).map(function(ev) { return JSON.stringify(ev); });
+        const known = (rival.evidence || {})[c] || [];
         ((version.evidence || {})[c] || []).forEach(function(ev) {
-            if (known.indexOf(JSON.stringify(ev)) === -1)
+            if (!known.some(function(k) { return sameJudgement(k, ev); }))
                 only.push(CAT_LABELS[c] + ' „' + String(ev.snippet || ev.term || '').slice(0, 60) + '“');
         });
     });
@@ -6200,6 +6715,11 @@ function localVersionLabel(entry, other) {
 }
 
 function localConflictHtml(key, mine) {
+    const file = localConflicts[key].file;
+    if (file) return '<div class="pt-conflict" role="group" aria-label="Widerspruch zwischen Datei und Browser">' +
+        '<p>Die Datei enthält eine andere Bewertung zu ' + EC.escapeHtml(paperLabel(key.slice(key.indexOf(':') + 1))) + ' als dieser Browser. Angezeigt wird die aus der Datei. Welche soll bleiben? Die andere wird gelöscht.</p>' +
+        '<button type="button" class="pt-btn pt-btn-sm" data-window="mine" data-entry="' + EC.escapeHtml(key) + '">Fassung der Datei' + localVersionLabel(mine, localConflicts[key].theirs) + '</button>' +
+        '<button type="button" class="pt-btn pt-btn-sm" data-window="other" data-entry="' + EC.escapeHtml(key) + '">Fassung im Browser' + localVersionLabel(localConflicts[key].theirs, mine) + '</button></div>';
     return '<div class="pt-conflict" role="group" aria-label="Widerspruch zwischen zwei Fenstern">' +
         '<p>Ein anderes Fenster hat die Bewertung zu ' + EC.escapeHtml(paperLabel(key.slice(key.indexOf(':') + 1))) +
         (holdsWork(localConflicts[key].theirs) ? ' ebenfalls geändert.' : ' entfernt.') + ' Deine Fassung ist noch nicht gespeichert. Welche soll bleiben?</p>' +
@@ -6286,13 +6806,11 @@ function renderData(targetEl) {
             (trialMode ? '' : '<button type="button" class="pt-link-btn pt-change-key" data-tip="Reviewer-Kürzel ändern">Kürzel ändern</button>');
     let h;
     if (trialMode) {
-        const trialLabel = project ? 'Lokale Demo' : runActor === 'agent' ? 'Agentischer Testlauf' : 'Manueller Testlauf';
-        h = '<div class="pt-sync-ready pt-trial-ready">' + (project ? '' : identity) +
+        const trialLabel = runActor === 'agent' ? 'Agentischer Testlauf' : 'Manueller Testlauf';
+        h = project ? '' : '<div class="pt-sync-ready pt-trial-ready">' + identity +
             '<span class="pt-folder-status">' + trialLabel + '</span>' + statusLineHtml() +
             '<button class="pt-btn pt-trial-export" type="button">Testdaten exportieren</button>' +
-            '<span class="pt-trial-note">' + (project
-                ? 'Text markieren und Code wählen. Markierung anklicken, um sie zu bearbeiten. Pro Gruppe einen Code vergeben. Eingaben bleiben im Browser.'
-                : 'Keine Forschungsdaten werden geschrieben.') + '</span></div>';
+            '<span class="pt-trial-note">Keine Forschungsdaten werden geschrieben.</span></div>';
     } else if (localServer) {
         // the server is the folder; nothing to choose, only a failed read to retry
         h = '<div class="pt-sync-ready">' + identity +
@@ -6321,18 +6839,32 @@ function renderData(targetEl) {
     }
     if (secondTabNotice && !trialMode) h += '<p class="pt-save-status pt-save-dirty">' + EC.escapeHtml(secondTabNotice) + '</p>';
     el.innerHTML = h;
-    const exportBtn = el.querySelector('.pt-trial-export');
+    // rare actions of the standalone page stand in its header, so the column begins with the list
+    const tools = project ? document.getElementById('page-tools') : el;
+    if (project) tools.innerHTML = statusLineHtml() +
+        '<button class="pt-trial-export" type="button" title="Bewertungen als Datei sichern oder weitergeben">Exportieren</button>' +
+        '<button class="pt-peer-load" type="button" title="Eigene Arbeit fortsetzen oder mit einer anderen Person vergleichen">Datei laden</button>' +
+        '<input class="pt-peer-file" type="file" accept=".json,application/json" hidden>' +
+        '<details class="pt-help pt-help--float"><summary aria-label="Anleitung" title="Anleitung">i</summary><p>Text markieren und Kategorie wählen. Markierung anklicken, um sie zu bearbeiten. Ein Artikel wird eingeschlossen, wenn in jeder Gruppe mindestens eine Kategorie zutrifft.<br><br>Eingaben bleiben in diesem Browser. Exportieren sichert sie als Datei. Datei laden setzt die eigene Arbeit fort oder zeigt die Bewertung einer anderen Person zum Vergleich, bis die Seite neu geladen wird.</p></details>';
+    const exportBtn = tools.querySelector('.pt-trial-export');
     if (exportBtn) exportBtn.addEventListener('click', function() {
-        const data = reviewerFileText(state.reviewer);
-        const exported = project ? JSON.stringify({
-            project: project.id, codebook: EC.getCategorySchema(), review: JSON.parse(data),
-            sources: papers.map(({id, title, authors, year, doi, version_id, licence}) =>
-                ({id, title, authors, year, doi, version_id, licence})),
-            drafts: serializeAll().drafts
-        }, null, 2) : data;
-        download(state.reviewer + '.json', exported, 'application/json');
-        setSaveStatus('saved', 'Testdaten als ' + state.reviewer + '.json exportiert.');
+        if (project) { exportDialog(); return; }
+        download(state.reviewer + '.json', reviewerFileText(state.reviewer), 'application/json');
+        setSaveStatus('saved', exportName() + ' als ' + state.reviewer + '.json exportiert.');
     });
+    const peerFile = tools.querySelector('.pt-peer-file');
+    if (peerFile) {
+        tools.querySelector('.pt-peer-load').addEventListener('click', function() { peerFile.click(); });
+        peerFile.addEventListener('change', async function() {
+            const file = peerFile.files[0];
+            if (!file) return;
+            let data = null;
+            try { if (file.size <= 20000000) data = JSON.parse(await file.text()); }
+            catch (e) { data = null; }
+            peerFile.value = '';
+            openExport(data, file.name);
+        });
+    }
     const change = el.querySelector('.pt-change-folder');
     if (change) change.addEventListener('click', connectRepo);
     const retry = el.querySelector('.pt-server-retry');
@@ -6371,7 +6903,7 @@ function renderData(targetEl) {
 // records are checked by recordProblem.
 function validateReviewerEnvelope(obj) {
     if (!obj || typeof obj !== 'object') return { ok: false, message: 'Datei enthält kein JSON-Objekt.' };
-    if (!/^femprompt-prisma-reviewer\/0\.[12345]$/.test(obj.schema || ''))
+    if (!isReviewerSchema(obj.schema, 5))
         return { ok: false, message: 'unbekanntes oder fehlendes Reviewer-Schema.' };
     if (!obj.decisions || typeof obj.decisions !== 'object' || Array.isArray(obj.decisions))
         return { ok: false, message: 'Feld "decisions" fehlt oder ist ungültig.' };
@@ -6469,38 +7001,22 @@ function reconcileReviewers(payloads) {
         summary[status]++;
         out[pid] = { status: status, records: records, consensus: null };
     });
-    return { schema: 'femprompt-prisma-reconciliation/0.1', reviewers: reviewers, summary: summary, papers: out };
+    return { schema: FORMAT + '-reconciliation/0.1', reviewers: reviewers, summary: summary, papers: out };
 }
 
 function reconciliationText(payloads) { return JSON.stringify(reconcileReviewers(payloads), null, 2); }
 
-// Analysis export (FR-14): the human_assessment.csv column schema, extended by the
-// AN_ columns after Notes in the update-protocol D order (AN_Prompting_Role after
-// AN_Population, B.1 point 7). Multi-select values are semicolon-separated; the
+// Analysis export (FR-14): bibliographic columns, one column per category, the decision and
+// the AN_ columns of the loaded vocabulary. Multi-select values are semicolon-separated; the
 // nicht-entscheidbar toggles fold into AN_Notes as machine-countable lines. Only
 // Include papers carry analysis codes (coding rule 1). This is a separate export
-// from the decision-log CSV, which is unchanged.
+// from the decision-log CSV, which is unchanged. A host can name columns and order them.
+const BIB_COLS = ['ID', 'Zotero_Key', 'Author_Year', 'Title', 'DOI', 'Item_Type',
+    'Publication_Year', 'Language', 'Source_Tool', 'Abstract', 'URL'];
+function anExportOrder() { return HOST.analysisOrder ? HOST.analysisOrder(anFieldNames()) : anFieldNames(); }
 
-// established human_assessment.csv prefix, verbatim up to Notes
-const HA_PREFIX_COLS = ['ID', 'Zotero_Key', 'Author_Year', 'Title', 'DOI', 'Item_Type',
-    'Publication_Year', 'Language', 'Source_Tool', 'Abstract', 'URL',
-    'AI_Literacies', 'Generative_KI', 'Prompting', 'KI_Sonstige',
-    'Soziale_Arbeit', 'Bias_Ungleichheit', 'Gender', 'Diversitaet / Intersektionalität',
-    'Feministisch', 'Fairness', 'Studientyp', 'Decision', 'Exclusion_Reason', 'Notes'];
-// AN column order after Notes, derived from the loaded vocabulary so a field added
-// to categories.yaml reaches panel AND export from the one source (no second
-// hardcoded list to drift). The only reordering rule is update-protocol D with
-// B.1 point 7: capture order, but AN_Prompting_Role moves to directly after
-// AN_Population. That reproduces exactly: Techniques, Bias_Axes, Harm_Types,
-// Mitigation_Stage, Mitigation_Status, Population, Prompting_Role, Coding_Basis, Notes.
-function anExportOrder() {
-    const names = anFieldNames().filter(function(n) { return n !== 'AN_Prompting_Role'; });
-    const at = names.indexOf('AN_Population');
-    names.splice(at === -1 ? names.length : at + 1, 0, 'AN_Prompting_Role');
-    return names;
-}
-
-function analysisCsvHeader() { return HA_PREFIX_COLS.concat(anExportOrder()).join(','); }
+function analysisCsvHeader() { return BIB_COLS.concat(ALL_CATS.map(function(c) { return (HOST.columns || {})[c] || c; }),
+    ['Studientyp', 'Decision', 'Exclusion_Reason', 'Notes'], anExportOrder()).join(','); }
 
 // map a category slug to its Ja/Nein export cell from a three-level record
 function catCell(cats, c) { return catLevel((cats || {})[c]) === 2 ? 'Ja' : 'Nein'; }
@@ -6524,11 +7040,7 @@ function analysisCsv(reviewerKey) {
             idn, p.zotero_key || p.id, p.author_year || '', p.title || '', p.doi || '',
             p.item_type || '', p.publication_year || '', p.language || '', p.source_tool || '',
             p.abstract || '', p.url || '',
-            catCell(rec.categories, 'AI_Literacies'), catCell(rec.categories, 'Generative_KI'),
-            catCell(rec.categories, 'Prompting'), catCell(rec.categories, 'KI_Sonstige'),
-            catCell(rec.categories, 'Soziale_Arbeit'), catCell(rec.categories, 'Bias_Ungleichheit'),
-            catCell(rec.categories, 'Gender'), catCell(rec.categories, 'Diversitaet'),
-            catCell(rec.categories, 'Feministisch'), catCell(rec.categories, 'Fairness'),
+            ...ALL_CATS.map(function(c) { return catCell(rec.categories, c); }),
             (f.Studientyp || ''), rec.decision, '', ''
         ];
         anExportOrder().forEach(function(name) { cells.push(anVal(name)); });
@@ -6561,7 +7073,7 @@ function download(filename, content, mime) {
 // by resetWork, so a captured reference would go dead after a paper change).
 const TEST_HOOK = {
     // constants
-    TECH_CATS: TECH_CATS, SOCIAL_CATS: SOCIAL_CATS, ALL_CATS: ALL_CATS,
+    CAT_GROUPS: CAT_GROUPS, ALL_CATS: ALL_CATS,
     EXCLUSION_REASONS: EXCLUSION_REASONS, SEED: SEED, REVIEWER_SCHEMA: REVIEWER_SCHEMA,
     // decision logic
     deriveDecision: deriveDecision, finalDecisionOf: finalDecisionOf, divergent: divergent,
@@ -6610,7 +7122,8 @@ const TEST_HOOK = {
     normalizeAssignment: normalizeAssignment, loadAssignment: loadAssignment, activeAssignee: activeAssignee,
     assigneeFilterAvailable: assigneeFilterAvailable,
     setAssignment: function(obj) { assignment = normalizeAssignment(obj); },
-    setPeerTracks: function(obj) { peerTracks = obj || {}; }, peerKeysFor: peerKeysFor,
+    setPeerTracks: function(obj) { peerTracks = obj || {}; }, peerKeysFor: peerKeysFor, isDisputed: isDisputed,
+    nextKind: nextKind, gotoNext: gotoNext, termLabel: termLabel,
     syncUrl: syncUrl, gotoNextOpen: gotoNextOpen, renderScreening: renderScreening, workspaceBarHtml: workspaceBarHtml,
     modeSwitchAvailable: modeSwitchAvailable, localEditingAvailable: localEditingAvailable,
     setManifestReachable: function(value) { manifestReachable = !!value; },
@@ -6630,7 +7143,7 @@ const TEST_HOOK = {
     evidenceLayer: evidenceLayer, isPaperEvidence: isPaperEvidence,
     paperEvidenceMissing: paperEvidenceMissing, pinsRequiredForRecord: pinsRequiredForRecord,
     recordRequirements: recordRequirements, workingDecisionRecord: workingDecisionRecord,
-    DEFAULT_SEARCH_TERMS: DEFAULT_SEARCH_TERMS, readSearchTerms: readSearchTerms,
+    readSearchTerms: readSearchTerms,
     rememberSearchTerm: rememberSearchTerm, removeSearchTerm: removeSearchTerm,
     inTextQuickHtml: inTextQuickHtml, dockHintText: dockHintText,
     // PRISM lifecycle verification (kept separate from ordinary screening commits)
@@ -6656,7 +7169,7 @@ const TEST_HOOK = {
     anStudyTypes: function() { return anStudyTypes; }, anExportOrder: anExportOrder,
     readAnalysis: readAnalysis, sanitizeAnalysis: sanitizeAnalysis, setAnalysis: setAnalysis,
     expectedCodingBasis: expectedCodingBasis, analysisRequirements: analysisRequirements,
-    analysisNotes: analysisNotes, harmTypesHint: harmTypesHint, analysisPanelHtml: analysisPanelHtml,
+    analysisNotes: analysisNotes, fulltextHint: fulltextHint, analysisPanelHtml: analysisPanelHtml,
     analysisCsvHeader: analysisCsvHeader, analysisCsv: analysisCsv,
     // surface + reading-layer drivers (browser-agent traces on the real page)
     showSurface: function(s) { showSurface(s); },

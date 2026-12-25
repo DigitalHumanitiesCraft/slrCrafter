@@ -1,0 +1,240 @@
+{
+  "id": "beispielprojekt",
+  "title": "Beispielprojekt",
+  "groups": [
+    "Gruppe 1",
+    "Gruppe 2"
+  ],
+  "schema": {
+    "schema": "slrcrafter-category-schema/1.0",
+    "version": "1.0",
+    "decision_options": [
+      "Include",
+      "Exclude",
+      "Unclear"
+    ],
+    "exclusion_reasons": [
+      "Duplicate",
+      "Not_relevant_topic",
+      "No_full_text"
+    ],
+    "exclusion_reason_labels": {
+      "Duplicate": "Duplikat",
+      "Not_relevant_topic": "Thema nicht einschlägig",
+      "No_full_text": "Kein Volltext"
+    },
+    "formal_exclusion_reasons": [
+      "Duplicate",
+      "Wrong_publication_type",
+      "No_full_text",
+      "Language"
+    ],
+    "categories": [
+      {
+        "key": "kategorie_1",
+        "label": "Kategorie 1",
+        "definition": "Hier steht, wann ein Artikel zu Kategorie 1 gehört.",
+        "examples_negative": [
+          "Hier steht, was nicht dazu zählt."
+        ],
+        "color": "#5b8c5a"
+      },
+      {
+        "key": "kategorie_2",
+        "label": "Kategorie 2",
+        "definition": "Hier steht, wann ein Artikel zu Kategorie 2 gehört.",
+        "examples_negative": [
+          "Hier steht, was nicht dazu zählt."
+        ],
+        "color": "#3a7d7e"
+      },
+      {
+        "key": "kategorie_3",
+        "label": "Kategorie 3",
+        "definition": "Hier steht, wann ein Artikel zu Kategorie 3 gehört.",
+        "examples_negative": [
+          "Hier steht, was nicht dazu zählt."
+        ],
+        "color": "#4b7bab"
+      },
+      {
+        "key": "kategorie_4",
+        "label": "Kategorie 4",
+        "definition": "Hier steht, wann ein Artikel zu Kategorie 4 gehört.",
+        "examples_negative": [
+          "Hier steht, was nicht dazu zählt."
+        ],
+        "color": "#b0546e"
+      },
+      {
+        "key": "kategorie_5",
+        "label": "Kategorie 5",
+        "definition": "Hier steht, wann ein Artikel zu Kategorie 5 gehört.",
+        "examples_negative": [
+          "Hier steht, was nicht dazu zählt."
+        ],
+        "color": "#c2694e"
+      },
+      {
+        "key": "kategorie_6",
+        "label": "Kategorie 6",
+        "definition": "Hier steht, wann ein Artikel zu Kategorie 6 gehört.",
+        "examples_negative": [
+          "Hier steht, was nicht dazu zählt."
+        ],
+        "color": "#8a7542"
+      }
+    ],
+    "groups": {
+      "gruppe_1": [
+        "kategorie_1",
+        "kategorie_2",
+        "kategorie_3"
+      ],
+      "gruppe_2": [
+        "kategorie_4",
+        "kategorie_5",
+        "kategorie_6"
+      ]
+    }
+  },
+  "terms": {
+    "kategorie_1": [
+      "Begriff A"
+    ],
+    "kategorie_2": [
+      "Begriff B"
+    ],
+    "kategorie_3": [
+      "Begriff C"
+    ],
+    "kategorie_4": [
+      "Begriff D"
+    ],
+    "kategorie_5": [
+      "Begriff E"
+    ],
+    "kategorie_6": [
+      "Begriff F"
+    ]
+  },
+  "papers": [
+    {
+      "id": "artikel-1",
+      "title": "Beispielartikel 1",
+      "authors": "Autor:in 1",
+      "author_year": "Autor:in 1",
+      "year": "",
+      "doi": "",
+      "work_id": "work:beispiel-1",
+      "version_id": "version:beispiel-1",
+      "version_type": "Beispieltext",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "text": "Dieser Text steht für den Volltext von Artikel 1. Die wichtigste Textstelle nennt Begriff A und gehört damit zu einer Kategorie.\n\nEin zweiter Absatz behandelt Begriff D. Er ist so lang, dass sich darin mehrere Textstellen markieren lassen, die nebeneinander liegen oder die sich überschneiden.\n\nDer dritte Absatz erwähnt Begriff A und Begriff E im selben Satz. An solchen Stellen können zwei Personen verschieden entscheiden, und die Tabelle rechts zeigt dann den Unterschied.\n\nDer letzte Absatz passt zu keiner Kategorie. Er zeigt, dass nicht jede Stelle eines Artikels codiert werden muss."
+    },
+    {
+      "id": "artikel-2",
+      "title": "Beispielartikel 2",
+      "authors": "Autor:in 2",
+      "author_year": "Autor:in 2",
+      "year": "",
+      "doi": "",
+      "work_id": "work:beispiel-2",
+      "version_id": "version:beispiel-2",
+      "version_type": "Beispieltext",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "text": "Dieser Text steht für den Volltext von Artikel 2. Die wichtigste Textstelle nennt Begriff B und gehört damit zu einer Kategorie.\n\nEin zweiter Absatz behandelt Begriff E. Er ist so lang, dass sich darin mehrere Textstellen markieren lassen, die nebeneinander liegen oder die sich überschneiden.\n\nDer dritte Absatz erwähnt Begriff B und Begriff F im selben Satz. An solchen Stellen können zwei Personen verschieden entscheiden, und die Tabelle rechts zeigt dann den Unterschied.\n\nDer letzte Absatz passt zu keiner Kategorie. Er zeigt, dass nicht jede Stelle eines Artikels codiert werden muss."
+    },
+    {
+      "id": "artikel-3",
+      "title": "Beispielartikel 3",
+      "authors": "Autor:in 3",
+      "author_year": "Autor:in 3",
+      "year": "",
+      "doi": "",
+      "work_id": "work:beispiel-3",
+      "version_id": "version:beispiel-3",
+      "version_type": "Beispieltext",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "text": "Dieser Text steht für den Volltext von Artikel 3. Die wichtigste Textstelle nennt Begriff A und gehört damit zu einer Kategorie.\n\nEin zweiter Absatz behandelt Begriff D. Er ist so lang, dass sich darin mehrere Textstellen markieren lassen, die nebeneinander liegen oder die sich überschneiden.\n\nDer dritte Absatz erwähnt Begriff A und Begriff F im selben Satz. An solchen Stellen können zwei Personen verschieden entscheiden, und die Tabelle rechts zeigt dann den Unterschied.\n\nDer letzte Absatz passt zu keiner Kategorie. Er zeigt, dass nicht jede Stelle eines Artikels codiert werden muss."
+    },
+    {
+      "id": "artikel-4",
+      "title": "Beispielartikel 4",
+      "authors": "Autor:in 4",
+      "author_year": "Autor:in 4",
+      "year": "",
+      "doi": "",
+      "work_id": "work:beispiel-4",
+      "version_id": "version:beispiel-4",
+      "version_type": "Beispieltext",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "text": "Dieser Text steht für den Volltext von Artikel 4. Die wichtigste Textstelle nennt Begriff C und gehört damit zu einer Kategorie.\n\nEin zweiter Absatz behandelt Begriff E. Er ist so lang, dass sich darin mehrere Textstellen markieren lassen, die nebeneinander liegen oder die sich überschneiden.\n\nDer dritte Absatz erwähnt Begriff C und Begriff D im selben Satz. An solchen Stellen können zwei Personen verschieden entscheiden, und die Tabelle rechts zeigt dann den Unterschied.\n\nDer letzte Absatz passt zu keiner Kategorie. Er zeigt, dass nicht jede Stelle eines Artikels codiert werden muss."
+    }
+  ],
+  "reviews": [
+    {
+      "label": "Person A",
+      "decisions": {
+        "artikel-3": {
+          "decision": "Include",
+          "categories": {
+            "kategorie_1": 2,
+            "kategorie_4": 2,
+            "kategorie_6": 2
+          },
+          "evidence": {
+            "kategorie_1": [
+              "Die wichtigste Textstelle nennt Begriff A und gehört damit zu einer Kategorie."
+            ],
+            "kategorie_4": [
+              "Ein zweiter Absatz behandelt Begriff D."
+            ]
+          }
+        },
+        "artikel-4": {
+          "decision": "Include",
+          "categories": {
+            "kategorie_3": 2,
+            "kategorie_5": 2
+          },
+          "evidence": {
+            "kategorie_3": [
+              "Die wichtigste Textstelle nennt Begriff C und gehört damit zu einer Kategorie."
+            ]
+          }
+        }
+      }
+    },
+    {
+      "label": "Person B",
+      "decisions": {
+        "artikel-3": {
+          "decision": "Exclude",
+          "reason": "Not_relevant_topic",
+          "categories": {
+            "kategorie_1": 2
+          },
+          "evidence": {
+            "kategorie_1": [
+              "Die wichtigste Textstelle nennt Begriff A und gehört damit zu einer Kategorie."
+            ]
+          }
+        },
+        "artikel-4": {
+          "decision": "Include",
+          "categories": {
+            "kategorie_3": 2,
+            "kategorie_4": 2,
+            "kategorie_5": 2
+          },
+          "evidence": {
+            "kategorie_5": [
+              "Ein zweiter Absatz behandelt Begriff E."
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

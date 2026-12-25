@@ -1,14 +1,13 @@
 import {createHash} from 'node:crypto';
-import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {mkdirSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {build} from './build.mjs';
+import {build,paragraphs,readJson} from './build.mjs';
 
 const hash = value => createHash('sha256').update(value, 'utf8').digest('hex');
 const canonical = (_, value) => value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key,value[key]])) : value;
 const json = value => JSON.stringify(value, null, 2) + '\n';
-const read = path => JSON.parse(readFileSync(path, 'utf8'));
 const valid = value => typeof value === 'string' && value.trim() && !/[\r\n\0]/.test(value);
 
 export function assemble(config, references, selections) {
@@ -57,7 +56,7 @@ function verify(paper, ev) {
     // Plain PRISM paragraphs are adjacent DOM nodes. Their separators do not
     // count towards the UTF-16 offsets. Never join separate paragraphs in a quote.
     // The editor shows a line break inside a paragraph as a space.
-    const blocks = paper.text.replace(/^\s*\n|\r?\n\s*$/g,'').split(/\r?\n\s*\n/).map(b => b.split(/\r?\n/).join(' '));
+    const blocks = paragraphs(paper.text);
     const layer = blocks.join('');
     const quote = a.end - a.start === ev.term?.length ? ev.term : ev.snippet;
     let offset = a.start;
@@ -71,17 +70,17 @@ function verify(paper, ev) {
         }
         offset -= block.length;
     }
-    throw Error('Quote does not match the selected plain text and anchor context');
+    throw Error('Quote does not match the selected plain text and anchor context, or contains markup: "' + String(quote).slice(0,80) + '" in "' + paper.title + '"');
 }
 
 export function exportBundle(config, references, selections, saved, out) {
     const {project,refs} = assemble(config, references, selections);
     const {review,codebook} = saved;
     if (saved.project !== project.id || review.actor !== 'human' ||
-        review.schema !== 'femprompt-prisma-reviewer/0.4' || !valid(review.reviewer))
+        !/^[a-z-]+-reviewer\/0\.4$/.test(review.schema) || !valid(review.reviewer))
         throw Error('Expected a portable human review of this project');
     const date = new Date().toISOString().slice(0,10);
-    const files = new Map(), cited = new Map(), observations = [], unmarked = [];
+    const files = new Map(), cited = new Map(), observations = [], unmarked = [], superseded = [];
     const labelOf = code => {
         const category = codebook.categories.find(c => c.key === code);
         const original = config.schema.categories.find(c => c.key === code);
@@ -92,7 +91,9 @@ export function exportBundle(config, references, selections, saved, out) {
     for (const [id, record] of Object.entries(review.decisions)) {
         const i = project.papers.findIndex(p => p.id === id);
         const paper = project.papers[i];
-        if (!paper || paper.version_id !== record.version_id || record.work_id !== paper.work_id ||
+        // The browser keeps the decision on an earlier text or record. It is named and left out.
+        if (!paper) { superseded.push(id); continue; }
+        if (paper.version_id !== record.version_id || record.work_id !== paper.work_id ||
             record.actor !== review.actor || record.reviewer !== review.reviewer ||
             record.text_source !== 'raw' || !record.categories) throw Error('Unmatched review or version');
         const {library,item,attachment,reference,version,text} = selections[i];
@@ -149,6 +150,7 @@ The quotation check covers the selected text only.
 ${statements.join('\n\n')}
 `);
     }
+    if (!observations.length && superseded.length) throw Error('Unmatched review or version: every decision belongs to an earlier text or record (' + superseded.join(', ') + ')');
     if (!observations.length) throw Error('No recorded paper evidence');
     // Staging only. A second export must never replace a human-edited distillate.
     mkdirSync(out);
@@ -157,15 +159,18 @@ ${statements.join('\n\n')}
     mkdirSync(folder,{recursive:true});
     writeFileSync(join(out,'references','review.json'),json([...cited.values()]));
     for (const [slug,body] of files) writeFileSync(join(folder,slug + '.md'),body);
-    writeFileSync(join(out,'observations.json'),json({schema:'slrcrafter-observations/1',project:project.id,observations,unmarked}));
+    writeFileSync(join(out,'observations.json'),json({schema:'slrcrafter-observations/1',project:project.id,
+        ...(valid(saved.name) ? {name:saved.name} : {}),observations,unmarked,superseded}));
+    return superseded;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     const [mode,config,refs,selection,output,review] = process.argv.slice(2);
     if (mode === 'import' && !review) {
-        const {project} = assemble(read(config),read(refs),read(selection));
+        const {project} = assemble(readJson(config),readJson(refs),readJson(selection));
         writeFileSync(output,json(project),{flag:'wx'});
     } else if (mode === 'export' && review) {
-        exportBundle(read(config),read(refs),read(selection),read(review),output);
+        const superseded = exportBundle(readJson(config),readJson(refs),readJson(selection),readJson(review),output);
+        if (superseded.length) console.warn('Left out, because the text or record has changed since: ' + superseded.join(', '));
     } else throw Error('Use import|export config.json references.json selections.json output [review.json]');
 }
